@@ -1,5 +1,6 @@
 """Service layer for PaperPilot backend."""
 
+from app.services.parsing_service import ParsingService
 from app.services.paper_service import (
     PaperService,
     PaperUploadValidationError,
@@ -9,6 +10,7 @@ from app.services.paper_service import (
 )
 
 __all__ = [
+    "ParsingService",
     "PaperService",
     "PaperUploadValidationError",
     "validate_non_empty_upload",

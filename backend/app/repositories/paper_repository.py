@@ -47,6 +47,18 @@ class PaperRepository:
         self.session.refresh(paper)
         return paper
 
+    def save(self, paper: Paper) -> Paper:
+        """Persist updates to an existing paper record."""
+
+        self.session.add(paper)
+        try:
+            self.session.commit()
+        except Exception:
+            self.session.rollback()
+            raise
+        self.session.refresh(paper)
+        return paper
+
     def get_paper(self, paper_id: UUID) -> Paper | None:
         return self.session.get(Paper, paper_id)
 

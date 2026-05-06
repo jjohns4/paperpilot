@@ -44,3 +44,47 @@ class PaperUploadResponse(BaseModel):
     """Upload response wrapping the created paper record."""
 
     paper: PaperResponse
+
+
+class PaperPageResponse(BaseModel):
+    """Stored per-page text for a parsed paper."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    paper_id: UUID
+    page_number: int
+    text: str
+    char_count: int
+    created_at: datetime
+
+
+class PaperChunkResponse(BaseModel):
+    """Stored page-aware chunk for a parsed paper."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    paper_id: UUID
+    page_start: int
+    page_end: int
+    chunk_index: int
+    section: str | None
+    text: str
+    char_count: int
+    token_estimate: int | None
+    embedding_model: str | None
+    parser_version: str
+    created_at: datetime
+
+
+class PaperPagesResponse(BaseModel):
+    """List response for parsed paper pages."""
+
+    pages: list[PaperPageResponse]
+
+
+class PaperChunksResponse(BaseModel):
+    """List response for parsed paper chunks."""
+
+    chunks: list[PaperChunkResponse]

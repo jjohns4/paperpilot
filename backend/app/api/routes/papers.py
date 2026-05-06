@@ -8,7 +8,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import require_beta_access_token
 from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
-from app.schemas.paper import PaperListResponse, PaperResponse, PaperUploadResponse
+from app.schemas.paper import (
+    PaperChunkResponse,
+    PaperChunksResponse,
+    PaperListResponse,
+    PaperPageResponse,
+    PaperPagesResponse,
+    PaperResponse,
+    PaperUploadResponse,
+)
 from app.services.paper_service import PaperService, PaperUploadValidationError
 
 router = APIRouter(
@@ -32,6 +40,14 @@ def _paper_not_found_error(paper_id: UUID) -> HTTPException:
 
 def _paper_response(paper: object) -> PaperResponse:
     return PaperResponse.model_validate(paper)
+
+
+def _paper_page_response(page: object) -> PaperPageResponse:
+    return PaperPageResponse.model_validate(page)
+
+
+def _paper_chunk_response(chunk: object) -> PaperChunkResponse:
+    return PaperChunkResponse.model_validate(chunk)
 
 
 @router.post(
@@ -82,3 +98,31 @@ def get_paper(
     if paper is None:
         raise _paper_not_found_error(paper_id)
     return _paper_response(paper)
+
+
+@router.get("/{paper_id}/pages", response_model=PaperPagesResponse)
+def list_paper_pages(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> PaperPagesResponse:
+    service = PaperService(session, settings)
+    paper = service.get_paper(paper_id)
+    if paper is None:
+        raise _paper_not_found_error(paper_id)
+    pages = service.list_pages(paper_id)
+    return PaperPagesResponse(pages=[_paper_page_response(page) for page in pages])
+
+
+@router.get("/{paper_id}/chunks", response_model=PaperChunksResponse)
+def list_paper_chunks(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> PaperChunksResponse:
+    service = PaperService(session, settings)
+    paper = service.get_paper(paper_id)
+    if paper is None:
+        raise _paper_not_found_error(paper_id)
+    chunks = service.list_chunks(paper_id)
+    return PaperChunksResponse(chunks=[_paper_chunk_response(chunk) for chunk in chunks])

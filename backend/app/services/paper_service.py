@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models.paper import Paper
+from app.models.paper_chunk import PaperChunk
+from app.models.paper_page import PaperPage
+from app.repositories.paper_content_repository import PaperContentRepository
 from app.repositories.paper_repository import PaperRepository
+from app.workers.queue import enqueue_parse_paper
 
 ALLOWED_CONTENT_TYPES = {"application/pdf", "application/octet-stream"}
 CHUNK_SIZE_BYTES = 1024 * 1024
@@ -81,6 +85,7 @@ class PaperService:
         self.session = session
         self.settings = settings
         self.repository = PaperRepository(session)
+        self.content_repository = PaperContentRepository(session)
         self.backend_dir = Path(__file__).resolve().parents[2]
         self.repo_root = Path(__file__).resolve().parents[3]
 
@@ -141,18 +146,29 @@ class PaperService:
         storage_path = self._storage_path_for_database(file_path)
 
         try:
-            return self.repository.create_paper(
+            paper = self.repository.create_paper(
                 paper_id=paper_id,
                 original_filename=original_filename,
                 stored_filename="original.pdf",
                 storage_path=storage_path,
                 content_type=file.content_type or "application/octet-stream",
                 file_size_bytes=total_bytes,
-                status="uploaded",
+                status="parsing",
             )
         except Exception:
             self._cleanup_partial_upload(file_path, paper_dir)
             raise
+
+        try:
+            enqueue_parse_paper(paper.id)
+        except Exception:
+            paper.status = "uploaded"
+            paper.error_message = (
+                "Parsing queue is unavailable. The paper was uploaded but not queued for parsing."
+            )
+            return self.repository.save(paper)
+
+        return paper
 
     def get_paper(self, paper_id: UUID) -> Paper | None:
         """Fetch a single uploaded paper."""
@@ -163,3 +179,13 @@ class PaperService:
         """List uploaded papers ordered by newest first."""
 
         return self.repository.list_papers()
+
+    def list_pages(self, paper_id: UUID) -> list[PaperPage]:
+        """List parsed pages for a paper."""
+
+        return self.content_repository.list_pages_by_paper(paper_id)
+
+    def list_chunks(self, paper_id: UUID) -> list[PaperChunk]:
+        """List parsed chunks for a paper."""
+
+        return self.content_repository.list_chunks_by_paper(paper_id)

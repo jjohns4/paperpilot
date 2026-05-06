@@ -1,15 +1,17 @@
-# Backend Upload Foundation
+# Backend Parsing Foundation
 
-This directory now contains the first protected backend product slice:
+This directory now contains the protected backend upload and parsing foundation:
 
 - backend package metadata
 - environment-backed settings
 - public health route
-- protected paper upload, list, and detail APIs
-- SQLAlchemy paper model and session foundation
-- Alembic migration foundation for the `papers` table
+- protected paper upload, list, detail, pages, and chunks APIs
+- SQLAlchemy paper, page, and chunk persistence
+- Alembic migrations for parsed paper storage
+- Redis/RQ background parsing integration
 
-This implements protected upload foundation only. It is not PDF parsing, RAG, Agent behavior, notes, or export yet.
+Stage 2A implements PDF parsing, pages, chunks, and the background worker only.
+It does not implement embeddings, retrieval, LLM QA, Paper Map, Agent behavior, notes, or export.
 
 ## Local Setup
 
@@ -46,6 +48,13 @@ cd backend
 uvicorn app.main:app --reload
 ```
 
+Run the parsing worker:
+
+```bash
+cd backend
+rq worker --url redis://localhost:6379/0 paperpilot
+```
+
 Test the public health endpoint:
 
 ```bash
@@ -66,10 +75,24 @@ curl -X POST http://127.0.0.1:8000/api/papers/upload \
   -F "file=@/absolute/path/to/paper.pdf"
 ```
 
-List uploaded papers:
+Check paper status:
 
 ```bash
 curl http://127.0.0.1:8000/api/papers \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
+```
+
+List parsed pages:
+
+```bash
+curl http://127.0.0.1:8000/api/papers/<paper_id>/pages \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
+```
+
+List parsed chunks:
+
+```bash
+curl http://127.0.0.1:8000/api/papers/<paper_id>/chunks \
   -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
 ```
 
