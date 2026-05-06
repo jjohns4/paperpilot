@@ -96,6 +96,13 @@ curl http://127.0.0.1:8000/api/papers/<paper_id>/chunks \
   -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
 ```
 
+Run lightweight parsing metrics on local sample PDFs:
+
+```bash
+mkdir -p ../eval/sample_papers
+python scripts/eval_parsing.py --input-dir ../eval/sample_papers --output ../eval/results/parsing_metrics.json
+```
+
 ## Governing Docs
 
 - `AGENTS.md`
