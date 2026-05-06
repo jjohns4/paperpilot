@@ -11,7 +11,15 @@ Use before any environment, dependency, package manager, Docker, API key, or clo
 
 ## Goal
 
-Prevent Codex from breaking the local Ubuntu development environment.
+Prevent Codex from breaking the Ubuntu development environment or drifting from the locked stack.
+
+## Locked Environment
+
+- Backend conda env: paperpilot-py311
+- Backend Python: 3.11
+- Frontend Node: 20.x
+- Frontend npm: 10.x
+- Infrastructure: Docker Compose V2
 
 ## Hard Rules
 
@@ -24,9 +32,10 @@ Codex must not:
 5. Modify conda base.
 6. Create or delete conda environments.
 7. Install dependencies without approval.
-8. Assume Docker Compose exists.
-9. Add cloud services without approval.
-10. Commit secrets.
+8. Switch npm to pnpm or yarn.
+9. Assume Docker Compose exists before confirmation.
+10. Add cloud services without approval.
+11. Commit secrets.
 
 ## Procedure
 
@@ -36,6 +45,6 @@ If an environment change is needed, stop and report:
 2. Why it is needed.
 3. Exact command proposed.
 4. Risk.
-5. Whether there is an alternative.
+5. Alternative if any.
 
-Do not execute until human approves.
+Do not execute until the human approves.

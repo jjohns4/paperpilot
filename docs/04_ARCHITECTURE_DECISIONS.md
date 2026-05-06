@@ -4,14 +4,20 @@
 
 This document records fixed architecture decisions for PaperPilot Complete Beta.
 
-## Frontend
+For exact stack authority, see:
+
+- docs/07_TECH_STACK_LOCK.md
+
+## Frontend Architecture
 
 Use:
 
-- Next.js
+- Next.js App Router
 - TypeScript
 - Tailwind CSS
-- shadcn/ui later if needed
+- shadcn/ui
+- react-pdf / PDF.js
+- npm
 
 Frontend responsibilities:
 
@@ -25,18 +31,21 @@ Frontend responsibilities:
 8. Read tab.
 9. Notes tab.
 10. Export UI.
-11. Loading, empty, ready, asking, and error states.
+11. Loading, empty, ready, asking, parsing, and error states.
 
 Frontend must not call LLM providers directly.
 
-## Backend
+## Backend Architecture
 
 Use:
 
+- Python 3.11
 - FastAPI
-- Python
-- Pydantic
-- SQLAlchemy
+- Pydantic v2
+- SQLAlchemy 2.x
+- Alembic
+- pytest
+- ruff
 
 Backend layers:
 
@@ -53,35 +62,93 @@ Backend layers:
 
 Rules:
 
-1. Routers handle HTTP only.
-2. Services hold business logic.
+1. Routers handle HTTP input and output only.
+2. Services contain business logic.
 3. Repositories access database.
 4. Providers call LLM or embedding APIs.
 5. Parsers extract PDF content.
 6. RAG modules handle chunking, retrieval, evidence packing, and answer grounding.
-7. Workers handle long-running tasks.
+7. Workers handle long-running jobs.
+8. API schemas must be explicit.
+9. Error responses must be structured.
+10. Secrets must never be committed.
 
-## Database
+## Database Architecture
 
-Use PostgreSQL plus pgvector for Complete Beta.
+Use:
 
-Do not introduce another vector database unless explicitly approved.
+- PostgreSQL 16
+- pgvector
 
-## Worker
+The database stores:
 
-Use Redis plus Celery or RQ when background parsing is implemented.
+1. users if authentication is implemented.
+2. papers.
+3. paper pages.
+4. paper chunks.
+5. paper maps.
+6. chat sessions and messages.
+7. notes.
+8. job status records.
 
-Do not assume Docker Compose until the human confirms it is available.
+Do not introduce another vector database in Complete Beta.
 
-## PDF Parsing
+## Worker Architecture
 
-Use PyMuPDF first.
+Use:
 
-GROBID is optional only if needed for better academic structure extraction.
+- Redis
+- RQ
 
-Do not start with a heavy parser stack.
+Workers handle:
 
-## LLM and Embeddings
+1. PDF parsing.
+2. chunk generation.
+3. embedding generation.
+4. paper map generation.
+5. export jobs if needed.
+
+Do not use Celery in Complete Beta.
+
+## PDF Parsing Architecture
+
+Use:
+
+- PyMuPDF
+
+Structure extraction uses:
+
+- page text extraction.
+- custom section detection heuristics.
+- metadata preservation.
+
+Do not use GROBID in Complete Beta.
+
+Do not implement OCR in Complete Beta.
+
+## RAG Architecture
+
+Use:
+
+1. PostgreSQL full-text search.
+2. pgvector semantic search.
+3. simple score fusion.
+4. metadata filtering.
+5. evidence-pack construction.
+6. citation-required answer generation.
+
+Every chunk must preserve:
+
+1. paper_id.
+2. chunk_id.
+3. page_start.
+4. page_end.
+5. section if known.
+6. text.
+7. embedding_model.
+8. parser_version if available.
+
+## LLM Architecture
 
 Use provider abstraction.
 
@@ -93,42 +160,37 @@ Required interfaces:
 
 Business logic must not depend directly on one vendor SDK.
 
-## RAG
-
-RAG must be evidence-first.
-
-Each chunk should preserve:
-
-1. paper_id
-2. chunk_id
-3. page_start
-4. page_end
-5. section if known
-6. text
-7. embedding model
-8. parser version if available
-
-Answers must include citations.
-
-If evidence is insufficient, answer:
-
-The paper does not provide enough evidence for that answer.
-
-## Agent
+## Agent Architecture
 
 Use a controlled PaperReadingAgent.
 
 Allowed conceptual tools:
 
-1. search_paper
-2. get_chunk
-3. get_page_text
-4. get_section
-5. get_paper_map
-6. save_note
-7. list_notes
-8. export_notes
+1. search_paper.
+2. get_chunk.
+3. get_page_text.
+4. get_section.
+5. get_paper_map.
+6. save_note.
+7. list_notes.
+8. export_notes.
 
 No default web browsing.
 No unbounded autonomy.
 No hidden data-changing actions.
+
+## Deployment Architecture
+
+Complete Beta deployment target:
+
+- single-machine Docker Compose.
+
+Services:
+
+1. frontend.
+2. backend.
+3. postgres.
+4. redis.
+5. upload storage volume.
+
+Do not split the Complete Beta deployment across separate managed platforms.

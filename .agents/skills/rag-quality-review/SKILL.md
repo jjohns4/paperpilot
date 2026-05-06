@@ -13,6 +13,15 @@ Use for ingestion, retrieval, answer generation, citations, and evaluation.
 
 Ensure paper answers are evidence-grounded and inspectable.
 
+## Locked RAG Stack
+
+- PyMuPDF page text.
+- custom section heuristics.
+- PostgreSQL full-text search.
+- pgvector semantic search.
+- simple score fusion.
+- citation-required generation.
+
 ## Required Chunk Metadata
 
 - paper_id
@@ -38,7 +47,9 @@ Ensure paper answers are evidence-grounded and inspectable.
 2. Do not drop page metadata.
 3. Do not hide retrieved evidence from debugging.
 4. Do not claim unsupported conclusions.
-5. If evidence is insufficient, say:
+5. Do not add external vector databases.
+6. Do not add external rerankers.
+7. If evidence is insufficient, say:
    The paper does not provide enough evidence for that answer.
 
 ## Output Format

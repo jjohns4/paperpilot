@@ -13,19 +13,29 @@ Use for frontend implementation tasks.
 
 Build a real paper reading workspace, not a generic chat page.
 
+## Locked Frontend Stack
+
+- Next.js App Router
+- TypeScript
+- Tailwind CSS
+- shadcn/ui
+- react-pdf / PDF.js
+- npm
+
 ## Required Workspace Direction
 
 Left side:
 
-- PDF viewer or placeholder
-- page navigation eventually
+- PDF viewer area.
+- page navigation eventually.
+- citation target area eventually.
 
 Right side:
 
-- Paper Map
-- Ask
-- Read
-- Notes
+- Paper Map.
+- Ask.
+- Read.
+- Notes.
 
 ## Required UI States
 
@@ -44,6 +54,7 @@ Right side:
 4. The user must know what the system is doing.
 5. Citations must be visible in AI answers when implemented.
 6. Frontend must not call LLM providers directly.
+7. Do not switch npm to pnpm or yarn.
 
 ## Output Format
 

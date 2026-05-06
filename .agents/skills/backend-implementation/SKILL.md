@@ -11,7 +11,21 @@ Use for backend implementation tasks.
 
 ## Goal
 
-Keep backend code layered, testable, and product-aligned.
+Keep backend code layered, testable, product-aligned, and faithful to the locked stack.
+
+## Locked Backend Stack
+
+- Python 3.11
+- FastAPI
+- Pydantic v2
+- SQLAlchemy 2.x
+- Alembic
+- PostgreSQL 16
+- pgvector
+- Redis + RQ
+- PyMuPDF
+- pytest
+- ruff
 
 ## Required Architecture
 
@@ -38,6 +52,8 @@ Keep backend code layered, testable, and product-aligned.
 8. Do not call LLM SDKs directly from routers.
 9. Do not mix ORM models with API schemas.
 10. Do not hardcode secrets.
+11. Do not replace Redis + RQ with Celery.
+12. Do not add GROBID or OCR.
 
 ## Output Format
 

@@ -10,87 +10,173 @@ Fixed core flow:
 
 Upload PDF → parse paper → generate paper map → ask grounded questions → save notes → export Markdown.
 
-The only active target is PaperPilot Complete Beta. Do not plan v1/v2/v3 during implementation.
+The only active target is PaperPilot Complete Beta.
 
-## Highest Rule
+Do not plan v1/v2/v3 during implementation.
 
-All implementation must follow:
+## Highest-Priority Documents
 
-- docs/00_PROJECT_CONSTITUTION.md
-- docs/01_PRODUCT_DEFINITION.md
-- docs/02_SCOPE_BOUNDARY.md
-- docs/03_WORKFLOW_AND_RESPONSIBILITIES.md
-- docs/04_ARCHITECTURE_DECISIONS.md
-- docs/05_DEFINITION_OF_DONE.md
-- docs/ENVIRONMENT_BASELINE.md
+Read these before implementation tasks:
 
-If instructions conflict, the project constitution wins.
+1. docs/00_PROJECT_CONSTITUTION.md
+2. docs/07_TECH_STACK_LOCK.md
+3. docs/08_COMPLETE_BETA_BAR.md
+4. docs/01_PRODUCT_DEFINITION.md
+5. docs/02_SCOPE_BOUNDARY.md
+6. docs/03_WORKFLOW_AND_RESPONSIBILITIES.md
+7. docs/04_ARCHITECTURE_DECISIONS.md
+8. docs/05_DEFINITION_OF_DONE.md
+9. docs/ENVIRONMENT_BASELINE.md
 
-## Fixed Tech Direction
+If instructions conflict:
+
+1. Project Constitution wins.
+2. Tech Stack Lock wins for technology decisions.
+3. Complete Beta Bar wins for product completeness.
+4. Scope Boundary wins for feature scope.
+
+## Non-Negotiable Product Rules
+
+1. Do not expand product scope.
+2. Do not shrink the product into a smoke demo.
+3. Do not turn PaperPilot into a generic chatbot.
+4. Do not skip paper map, citations, notes, export, database, or deployability.
+5. Do not create vague future-version plans to avoid current completeness.
+6. Do not add buzzword frameworks without product need.
+
+## Locked Tech Stack
 
 Frontend:
-- Next.js
+
+- Next.js App Router
 - TypeScript
 - Tailwind CSS
-- shadcn/ui eventually
-- PDF viewer eventually
+- shadcn/ui
+- react-pdf / PDF.js
+- npm
 
 Backend:
+
+- Python 3.11
 - FastAPI
-- Python
-- Pydantic
-- SQLAlchemy
+- Pydantic v2
+- SQLAlchemy 2.x
+- Alembic
+- pytest
+- ruff
 
 Database:
-- PostgreSQL
+
+- PostgreSQL 16
 - pgvector
 
 Worker:
-- Redis plus Celery or RQ
+
+- Redis
+- RQ
 
 PDF parsing:
-- PyMuPDF first
-- GROBID optional only if justified later
+
+- PyMuPDF
+- custom section detection heuristics
 
 LLM:
-- Provider abstraction required
-- OpenAI provider first
-- Mock provider for tests
-- No direct model SDK calls from routers or UI components
+
+- OpenAI Responses API through provider abstraction
+- GPT-5.5 default final-answer model
+- GPT-5.4-mini default cheap-task model
+- text-embedding-3-small default embedding model
+
+Deployment:
+
+- single-machine Docker Compose deployment
+- frontend + backend + postgres + redis + storage volume
+
+## Forbidden Technology Changes
+
+Do not add or switch to:
+
+- pnpm
+- yarn
+- Vite
+- Django
+- Flask
+- Celery
+- GROBID
+- OCR
+- S3 / R2 / cloud object storage
+- Supabase / Neon as main database
+- external vector database
+- LangChain or LlamaIndex as main application framework
+- complex multi-agent framework
+- cloud-split deployment as Complete Beta mainline
+
+## Environment Rules
+
+Codex must not:
+
+1. Run sudo commands.
+2. Install system packages.
+3. Modify global Python.
+4. Modify global Node.
+5. Modify conda base.
+6. Create, delete, or modify conda environments.
+7. Install backend dependencies without approval.
+8. Install frontend dependencies without approval.
+9. Assume Docker Compose is available until human confirms it.
+10. Add secrets or API keys.
+
+Locked environment:
+
+- backend conda env: paperpilot-py311
+- backend Python: 3.11
+- frontend Node: 20.x
+- frontend npm: 10.x
+- infrastructure: Docker Compose V2
+
+## Required Architecture Rules
+
+Backend:
+
+1. Routers handle HTTP only.
+2. Services contain business logic.
+3. Repositories access database.
+4. Providers call LLM or embedding APIs.
+5. Parsers extract PDF content.
+6. RAG modules handle chunking, retrieval, evidence, and grounded answering.
+7. Workers handle long-running jobs.
+8. Routers must not call LLM providers directly.
+9. ORM models and API schemas must be separate.
+
+Frontend:
+
+1. Build a reading workspace, not a generic chat page.
+2. Main workspace should have PDF area and AI panel.
+3. Required tabs: Paper Map, Ask, Read, Notes.
+4. Show empty, uploading, parsing, ready, asking, and error states.
+5. AI answers must display citations when implemented.
+6. Frontend must not call LLM providers directly.
 
 RAG:
-- Evidence-first retrieval
-- Page-aware chunks
-- Section-aware metadata when possible
-- Citation-required answers
-- Unsupported-answer fallback required
+
+1. Preserve paper_id, chunk_id, page_start, page_end, section, text, and embedding_model.
+2. Answers must include citations.
+3. Unsupported claims must be rejected.
+4. If evidence is insufficient, answer:
+   The paper does not provide enough evidence for that answer.
 
 Agent:
-- Controlled PaperReadingAgent
-- Bounded tool calls
-- No default web browsing
-- No unbounded autonomy
 
-## Non-Negotiable Rules
-
-1. Do not expand product scope.
-2. Do not turn PaperPilot into a generic chatbot.
-3. Do not change the tech stack without explicit human approval.
-4. Do not install dependencies without approval.
-5. Do not modify global Python, Node, npm, Docker, or conda settings.
-6. Do not run sudo commands.
-7. Do not hardcode secrets.
-8. Do not call LLM providers directly from routers.
-9. Do not remove tests to make code pass.
-10. Do not fake parser, RAG, LLM, or agent quality.
-11. Paper-specific answers must include citations.
-12. If evidence is insufficient, say so clearly.
-13. Keep changes small and scoped.
-14. Report changed files, commands run, untested parts, and risks.
+1. Use controlled PaperReadingAgent.
+2. Keep tool calls bounded.
+3. No default web browsing.
+4. No hidden data-changing actions.
+5. No unsupported conclusions.
 
 ## Responsibility Split
 
 Human owns:
+
 - Ubuntu environment
 - Python / Node version choice
 - dependency installation approval
@@ -101,6 +187,7 @@ Human owns:
 - final product decisions
 
 ChatGPT owns:
+
 - product architecture
 - scope control
 - Codex task design
@@ -108,17 +195,19 @@ ChatGPT owns:
 - interview defensibility
 
 Codex owns:
+
 - reading docs
 - implementing explicit tasks
 - editing files
 - running approved checks
 - reporting changes and risks
 
-Codex is not the product manager and must not decide product scope.
+Codex is not the product manager.
 
 ## Required Codex Behavior
 
 Before coding:
+
 1. Read relevant docs.
 2. State intended change.
 3. List files expected to change.
@@ -126,6 +215,7 @@ Before coding:
 5. Stop if environment or dependency changes are needed.
 
 After coding:
+
 1. List changed files.
 2. List commands run.
 3. Report test or smoke result.

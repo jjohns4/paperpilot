@@ -1,6 +1,6 @@
 ---
 name: product-review
-description: Use before adding or changing any PaperPilot feature to check product fit and scope.
+description: Use before adding or changing any PaperPilot feature to check product fit, scope, and Complete Beta completeness.
 ---
 
 # Product Review Skill
@@ -11,30 +11,49 @@ Use before implementing any new feature or changing user-facing behavior.
 
 ## Goal
 
-Prevent scope creep and keep PaperPilot focused on academic PDF reading.
+Prevent both scope creep and underbuilding.
 
-## Procedure
+PaperPilot must not become too big or too small.
 
-1. Compare the feature against the fixed flow.
-2. Decide Keep, Cut, or Defer.
-3. Identify user-facing value.
-4. Identify backend, frontend, RAG, and agent impact.
-5. Check whether it threatens Complete Beta timeline.
-
-## Hard Rules
-
-Keep only features that support:
+## Fixed Flow
 
 Upload PDF → parse paper → generate paper map → ask grounded questions → save notes → export Markdown.
 
+## Keep
+
+Keep features that directly improve:
+
+1. PDF paper reading.
+2. paper map generation.
+3. evidence-grounded QA.
+4. citation display.
+5. reading modes.
+6. notes.
+7. Markdown export.
+8. deployable product usability.
+
+## Cut
+
 Cut features that turn PaperPilot into:
 
-- generic PDF chatbot
-- citation manager
-- paper recommender
-- code reproduction agent
-- enterprise knowledge base
-- multi-paper research platform
+1. generic PDF chatbot.
+2. citation manager.
+3. paper recommender.
+4. code reproduction agent.
+5. enterprise knowledge base.
+6. multi-paper research platform.
+
+## Too-Small Warning
+
+Reject implementations that skip:
+
+1. citations.
+2. notes.
+3. export.
+4. database persistence.
+5. background processing.
+6. deployability.
+7. real reading workspace.
 
 ## Output Format
 
@@ -42,4 +61,5 @@ Cut features that turn PaperPilot into:
 - Reason:
 - User impact:
 - Engineering impact:
-- Risk:
+- Too-big risk:
+- Too-small risk:

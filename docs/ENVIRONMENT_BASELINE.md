@@ -2,9 +2,9 @@
 
 ## Purpose
 
-This document records the initial local development environment for PaperPilot.
+This document records the local development environment and environment ownership rules for PaperPilot.
 
-It is a snapshot only. It does not authorize Codex to modify the environment.
+It does not authorize Codex to modify the environment.
 
 ## Machine
 
@@ -12,7 +12,7 @@ It is a snapshot only. It does not authorize Codex to modify the environment.
 - Editor: VSCode
 - Development assistant: Codex CLI
 
-## Detected Versions
+## Detected Initial Versions
 
 - Python: 3.13.12 from active conda base environment
 - Node.js: v20.20.2
@@ -20,56 +20,77 @@ It is a snapshot only. It does not authorize Codex to modify the environment.
 - Git: 2.34.1
 - Codex CLI: 0.128.0
 - Docker: 29.1.3
-- Docker Compose: unavailable via `docker compose`
+- Docker Compose: 2.40.3+ds1-0ubuntu1~22.04.1
 
-## Fixed Environment Decisions
+## Locked Environment Decisions
 
-1. Codex must not modify global Python, Node, npm, Docker, or conda settings.
-2. Codex must not run `sudo apt install`.
-3. Codex must not install backend or frontend dependencies without explicit human approval.
-4. Codex must not create, delete, or modify conda environments.
-5. Codex must not assume the active conda base Python is the project backend Python.
-6. The backend target Python version should be Python 3.11 or Python 3.12 unless the human explicitly changes this decision.
-7. Docker Compose is not available at project start and must not be assumed.
-8. Any dependency or environment change must be proposed first, with reason and risk.
+Backend project environment:
+
+- conda env name: paperpilot-py311
+- Python version: 3.11
+
+Frontend environment:
+
+- Node.js: 20.x
+- npm: 10.x
+
+Infrastructure:
+
+- Docker Compose V2
+- PostgreSQL 16 container
+- Redis container
 
 ## Human-Owned Responsibilities
 
 The human owns:
 
-- Python version choice
-- virtual environment creation
-- dependency installation
-- Docker / Docker Compose setup
-- API keys
-- database credentials
-- cloud deployment accounts
+1. Python version choice.
+2. Conda environment creation.
+3. Dependency installation approval.
+4. Docker Compose installation.
+5. API keys.
+6. Database credentials.
+7. Cloud credentials if ever needed.
+8. Deployment decisions.
 
 ## Codex-Owned Responsibilities
 
 Codex may:
 
-- read files
-- edit project files
-- generate code according to explicit tasks
-- run approved project-local commands
-- report required dependencies
+1. Read files.
+2. Edit project files.
+3. Generate code according to explicit tasks.
+4. Run approved project-local commands.
+5. Report required dependencies.
 
 Codex may not:
 
-- repair the system environment
-- silently install dependencies
-- switch package managers
-- change global settings
-- claim a command was run if it was not run
+1. Run sudo commands.
+2. Install system packages.
+3. Modify global Python.
+4. Modify global Node.
+5. Modify conda base.
+6. Create or delete conda environments.
+7. Install dependencies without approval.
+8. Switch package managers.
+9. Assume Docker Compose is available before confirmation.
+10. Commit secrets.
 
 ## Stop Conditions
 
 Codex must stop and report if a task requires:
 
-- installing a new dependency
-- changing Python or Node versions
-- using Docker Compose
-- using a cloud service
-- using an API key
-- modifying global environment settings
+1. Installing a new dependency.
+2. Changing Python or Node versions.
+3. Creating or modifying conda environments.
+4. Using Docker Compose before it is confirmed available.
+5. Using a cloud service.
+6. Using an API key.
+7. Modifying global environment settings.
+
+
+## Confirmed Setup
+
+- Backend conda environment has been created and activated successfully during setup.
+- Docker Compose V2 has been installed successfully.
+- Node.js and npm match the locked frontend environment.
