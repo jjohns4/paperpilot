@@ -28,6 +28,9 @@ function formatTimestamp(value: string): string {
 
 function getUserErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiClientError) {
+    if (error.code === "invalid_beta_access_token") {
+      return "Your beta access token was rejected. Please change token and try again.";
+    }
     return error.message;
   }
   if (error instanceof Error) {
@@ -57,6 +60,7 @@ export default function HomePage() {
   const [selectedPaper, setSelectedPaper] = useState<Paper | null>(null);
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
+  const [isRefreshingLibrary, setIsRefreshingLibrary] = useState(false);
   const [isLoadingPaper, setIsLoadingPaper] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [libraryLoaded, setLibraryLoaded] = useState(false);
@@ -87,11 +91,17 @@ export default function HomePage() {
     }
   }, []);
 
-  const loadPapers = useCallback(async (activeToken: string, focusPaperId?: string) => {
+  const loadPapers = useCallback(async (
+    activeToken: string,
+    focusPaperId?: string,
+    options?: { refresh?: boolean },
+  ) => {
     setIsLoadingLibrary(true);
+    setIsRefreshingLibrary(Boolean(options?.refresh));
     setLibraryLoaded(false);
     try {
       const response = await listPapers(activeToken);
+      setErrorMessage(null);
       setPapers(response.papers);
       setLibraryLoaded(true);
 
@@ -115,6 +125,7 @@ export default function HomePage() {
       setErrorMessage(getUserErrorMessage(error, "Failed to load papers."));
     } finally {
       setIsLoadingLibrary(false);
+      setIsRefreshingLibrary(false);
     }
   }, [loadPaperDetails, selectedPaperId]);
 
@@ -184,6 +195,7 @@ export default function HomePage() {
 
     try {
       const response = await uploadPaper(token, file);
+      setErrorMessage(null);
       setSuccessMessage(
         `Uploaded ${response.paper.original_filename}. The protected library has been refreshed.`,
       );
@@ -194,6 +206,15 @@ export default function HomePage() {
       setIsUploading(false);
       event.target.value = "";
     }
+  }
+
+  async function handleRefreshLibrary() {
+    if (!token) {
+      return;
+    }
+
+    setSuccessMessage(null);
+    await loadPapers(token, selectedPaperId || undefined, { refresh: true });
   }
 
   const currentStates = [
@@ -281,7 +302,7 @@ export default function HomePage() {
         </div>
         <div className="topbar-actions">
           <span className="chip accent">Private beta token saved locally</span>
-          <button type="button" className="secondary-action" onClick={handleResetToken}>
+          <button type="button" className="token-action" onClick={handleResetToken}>
             Change token
           </button>
         </div>
@@ -331,8 +352,12 @@ export default function HomePage() {
 
           <div className="upload-box">
             <p>
-              Upload a single academic PDF into the private beta library. Frontend
-              validation rejects obvious non-PDF files before the request is sent.
+              Stage 1B supports protected upload and library only. Parsing comes
+              next. Frontend validation rejects obvious non-PDF files before the
+              request is sent.
+            </p>
+            <p className="upload-support">
+              Accepted file type: <strong>.pdf</strong>
             </p>
             <input
               ref={fileInputRef}
@@ -351,14 +376,24 @@ export default function HomePage() {
             </button>
           </div>
 
-          <div className="panel-heading">
+          <div className="panel-heading library-heading">
             <div>
               <p className="section-kicker">Paper library</p>
               <h2>Real papers from the backend</h2>
             </div>
-            <span className="chip muted">
-              {isLoadingLibrary ? "loading" : `${papers.length} papers`}
-            </span>
+            <div className="library-actions">
+              <span className="chip muted">
+                {isLoadingLibrary ? "loading" : `${papers.length} papers`}
+              </span>
+              <button
+                type="button"
+                className="secondary-action compact"
+                onClick={() => void handleRefreshLibrary()}
+                disabled={isLoadingLibrary}
+              >
+                {isRefreshingLibrary ? "Refreshing..." : "Refresh library"}
+              </button>
+            </div>
           </div>
 
           {isLoadingLibrary ? (
@@ -414,34 +449,48 @@ export default function HomePage() {
 
           {selectedPaper ? (
             <div className="paper-detail-grid">
+              <div className="paper-summary-card">
+                <div className="paper-summary-header">
+                  <div>
+                    <p className="section-kicker">Selected paper</p>
+                    <h3>{selectedPaper.original_filename}</h3>
+                  </div>
+                  <span className={`status-pill status-${selectedPaper.status}`}>
+                    {selectedPaper.status}
+                  </span>
+                </div>
+                <div className="paper-summary-grid">
+                  <div>
+                    <span>File size</span>
+                    <strong>{formatFileSize(selectedPaper.file_size_bytes)}</strong>
+                  </div>
+                  <div>
+                    <span>Uploaded</span>
+                    <strong>{formatTimestamp(selectedPaper.created_at)}</strong>
+                  </div>
+                </div>
+              </div>
+
               <div className="metadata-card">
-                <p className="section-kicker">Selected paper metadata</p>
+                <p className="section-kicker">Paper metadata</p>
                 <dl className="metadata-list">
-                  <div>
-                    <dt>ID</dt>
-                    <dd>{selectedPaper.id}</dd>
-                  </div>
-                  <div>
-                    <dt>Original filename</dt>
-                    <dd>{selectedPaper.original_filename}</dd>
-                  </div>
                   <div>
                     <dt>Status</dt>
                     <dd>{selectedPaper.status}</dd>
                   </div>
                   <div>
-                    <dt>File size</dt>
-                    <dd>{formatFileSize(selectedPaper.file_size_bytes)}</dd>
+                    <dt>Content type</dt>
+                    <dd>{selectedPaper.content_type}</dd>
                   </div>
                   <div>
-                    <dt>Created at</dt>
-                    <dd>{formatTimestamp(selectedPaper.created_at)}</dd>
-                  </div>
-                  <div>
-                    <dt>Storage path</dt>
-                    <dd>{selectedPaper.storage_path}</dd>
+                    <dt>Paper ID</dt>
+                    <dd className="secondary-metadata">{selectedPaper.id}</dd>
                   </div>
                 </dl>
+                <div className="debug-card">
+                  <p className="section-kicker">Development storage path</p>
+                  <code>{selectedPaper.storage_path}</code>
+                </div>
               </div>
 
               <div className="viewer-placeholder">
