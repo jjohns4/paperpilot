@@ -1,4 +1,10 @@
-import type { Paper, PaperListResponse, PaperUploadResponse } from "@/lib/types";
+import type {
+  Paper,
+  PaperChunksResponse,
+  PaperListResponse,
+  PaperPagesResponse,
+  PaperUploadResponse,
+} from "@/lib/types";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.trim() || "http://127.0.0.1:8000";
@@ -82,4 +88,26 @@ export async function getPaper(token: string, paperId: string): Promise<Paper> {
     cache: "no-store",
   });
   return parseResponse<Paper>(response);
+}
+
+export async function listPaperPages(
+  token: string,
+  paperId: string,
+): Promise<PaperPagesResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/papers/${paperId}/pages`, {
+    headers: buildProtectedHeaders(token),
+    cache: "no-store",
+  });
+  return parseResponse<PaperPagesResponse>(response);
+}
+
+export async function listPaperChunks(
+  token: string,
+  paperId: string,
+): Promise<PaperChunksResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/papers/${paperId}/chunks`, {
+    headers: buildProtectedHeaders(token),
+    cache: "no-store",
+  });
+  return parseResponse<PaperChunksResponse>(response);
 }

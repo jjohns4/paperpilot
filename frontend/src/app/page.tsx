@@ -2,11 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiClientError, getPaper, listPapers, uploadPaper } from "@/lib/api";
-import type { Paper } from "@/lib/types";
+import {
+  ApiClientError,
+  getPaper,
+  listPaperChunks,
+  listPaperPages,
+  listPapers,
+  uploadPaper,
+} from "@/lib/api";
+import type { Paper, PaperChunk, PaperPage, PaperStatus } from "@/lib/types";
 
 const TOKEN_STORAGE_KEY = "paperpilot.beta_access_token";
 const WORKSPACE_TABS = ["Paper Map", "Ask", "Read", "Notes"];
+const PAGE_PREVIEW_LIMIT = 4;
+const CHUNK_PREVIEW_LIMIT = 5;
+const POLL_INTERVAL_MS = 2000;
 
 function formatFileSize(fileSizeBytes: number): string {
   if (fileSizeBytes < 1024) {
@@ -26,10 +36,28 @@ function formatTimestamp(value: string): string {
   return date.toLocaleString();
 }
 
+function formatStatusLabel(status: PaperStatus): string {
+  return `${status.charAt(0).toUpperCase()}${status.slice(1)}`;
+}
+
+function truncatePreview(text: string, maxLength: number): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength).trimEnd()}...`;
+}
+
 function getUserErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiClientError) {
     if (error.code === "invalid_beta_access_token") {
       return "Your beta access token was rejected. Please change token and try again.";
+    }
+    if (error.code === "database_unavailable") {
+      return "Backend data services are unavailable. Please check service availability and try again.";
+    }
+    if (error.code === "beta_access_not_configured") {
+      return "Private beta access is not configured on the backend.";
     }
     return error.message;
   }
@@ -52,6 +80,7 @@ function isPdfUploadCandidate(file: File): boolean {
 
 export default function HomePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedPaperIdRef = useRef<string | null>(null);
 
   const [isHydrated, setIsHydrated] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -59,13 +88,41 @@ export default function HomePage() {
   const [papers, setPapers] = useState<Paper[]>([]);
   const [selectedPaper, setSelectedPaper] = useState<Paper | null>(null);
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
+  const [paperPages, setPaperPages] = useState<PaperPage[]>([]);
+  const [paperChunks, setPaperChunks] = useState<PaperChunk[]>([]);
   const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
   const [isRefreshingLibrary, setIsRefreshingLibrary] = useState(false);
   const [isLoadingPaper, setIsLoadingPaper] = useState(false);
+  const [isLoadingContent, setIsLoadingContent] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [contentErrorMessage, setContentErrorMessage] = useState<string | null>(null);
+  const selectedPollingPaperId = selectedPaper?.id ?? null;
+  const selectedPollingStatus = selectedPaper?.status ?? null;
+
+  const setActivePaperId = useCallback((paperId: string | null) => {
+    selectedPaperIdRef.current = paperId;
+    setSelectedPaperId(paperId);
+  }, []);
+
+  const clearParsedContent = useCallback(() => {
+    setPaperPages([]);
+    setPaperChunks([]);
+    setContentErrorMessage(null);
+  }, []);
+
+  const syncPaperIntoLibrary = useCallback((paper: Paper) => {
+    setPapers((currentPapers) => {
+      if (!currentPapers.some((currentPaper) => currentPaper.id === paper.id)) {
+        return currentPapers;
+      }
+      return currentPapers.map((currentPaper) =>
+        currentPaper.id === paper.id ? paper : currentPaper,
+      );
+    });
+  }, []);
 
   useEffect(() => {
     const savedToken = window.localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -76,58 +133,124 @@ export default function HomePage() {
     setIsHydrated(true);
   }, []);
 
-  const loadPaperDetails = useCallback(async (paperId: string, activeToken: string) => {
-    setIsLoadingPaper(true);
-    try {
-      const paper = await getPaper(activeToken, paperId);
-      setSelectedPaper(paper);
-      setSelectedPaperId(paper.id);
-    } catch (error) {
-      setErrorMessage(
-        getUserErrorMessage(error, "Failed to load paper details."),
-      );
-    } finally {
-      setIsLoadingPaper(false);
-    }
-  }, []);
+  const loadParsedContent = useCallback(
+    async (paperId: string, activeToken: string) => {
+      setIsLoadingContent(true);
+      setContentErrorMessage(null);
 
-  const loadPapers = useCallback(async (
-    activeToken: string,
-    focusPaperId?: string,
-    options?: { refresh?: boolean },
-  ) => {
-    setIsLoadingLibrary(true);
-    setIsRefreshingLibrary(Boolean(options?.refresh));
-    setLibraryLoaded(false);
-    try {
-      const response = await listPapers(activeToken);
-      setErrorMessage(null);
-      setPapers(response.papers);
-      setLibraryLoaded(true);
+      try {
+        const [pagesResponse, chunksResponse] = await Promise.all([
+          listPaperPages(activeToken, paperId),
+          listPaperChunks(activeToken, paperId),
+        ]);
 
-      const nextSelectedId =
-        focusPaperId ||
-        (selectedPaperId &&
-        response.papers.some((paper) => paper.id === selectedPaperId)
-          ? selectedPaperId
-          : response.papers[0]?.id);
+        if (selectedPaperIdRef.current !== paperId) {
+          return;
+        }
 
-      if (nextSelectedId) {
-        await loadPaperDetails(nextSelectedId, activeToken);
-      } else {
-        setSelectedPaper(null);
-        setSelectedPaperId(null);
+        setPaperPages(pagesResponse.pages);
+        setPaperChunks(chunksResponse.chunks);
+      } catch (error) {
+        if (selectedPaperIdRef.current !== paperId) {
+          return;
+        }
+
+        setPaperPages([]);
+        setPaperChunks([]);
+        setContentErrorMessage(
+          getUserErrorMessage(error, "Failed to load parsed pages and chunks."),
+        );
+      } finally {
+        if (selectedPaperIdRef.current === paperId) {
+          setIsLoadingContent(false);
+        }
       }
-    } catch (error) {
-      setPapers([]);
-      setSelectedPaper(null);
-      setSelectedPaperId(null);
-      setErrorMessage(getUserErrorMessage(error, "Failed to load papers."));
-    } finally {
-      setIsLoadingLibrary(false);
-      setIsRefreshingLibrary(false);
-    }
-  }, [loadPaperDetails, selectedPaperId]);
+    },
+    [],
+  );
+
+  const loadPaperDetails = useCallback(
+    async (paperId: string, activeToken: string) => {
+      setIsLoadingPaper(true);
+
+      try {
+        const paper = await getPaper(activeToken, paperId);
+
+        if (selectedPaperIdRef.current !== paperId) {
+          return;
+        }
+
+        setSelectedPaper(paper);
+        setActivePaperId(paper.id);
+        syncPaperIntoLibrary(paper);
+
+        if (paper.status === "ready") {
+          await loadParsedContent(paper.id, activeToken);
+        } else {
+          clearParsedContent();
+        }
+      } catch (error) {
+        if (selectedPaperIdRef.current !== paperId) {
+          return;
+        }
+
+        setPaperPages([]);
+        setPaperChunks([]);
+        setContentErrorMessage(null);
+        setErrorMessage(getUserErrorMessage(error, "Failed to load paper details."));
+      } finally {
+        if (selectedPaperIdRef.current === paperId) {
+          setIsLoadingPaper(false);
+        }
+      }
+    },
+    [clearParsedContent, loadParsedContent, setActivePaperId, syncPaperIntoLibrary],
+  );
+
+  const loadPapers = useCallback(
+    async (
+      activeToken: string,
+      focusPaperId?: string,
+      options?: { refresh?: boolean },
+    ) => {
+      setIsLoadingLibrary(true);
+      setIsRefreshingLibrary(Boolean(options?.refresh));
+      setLibraryLoaded(false);
+
+      try {
+        const response = await listPapers(activeToken);
+        setErrorMessage(null);
+        setPapers(response.papers);
+        setLibraryLoaded(true);
+
+        const nextSelectedId =
+          focusPaperId ||
+          (selectedPaperIdRef.current &&
+          response.papers.some((paper) => paper.id === selectedPaperIdRef.current)
+            ? selectedPaperIdRef.current
+            : response.papers[0]?.id);
+
+        if (nextSelectedId) {
+          setActivePaperId(nextSelectedId);
+          await loadPaperDetails(nextSelectedId, activeToken);
+        } else {
+          setSelectedPaper(null);
+          setActivePaperId(null);
+          clearParsedContent();
+        }
+      } catch (error) {
+        setPapers([]);
+        setSelectedPaper(null);
+        setActivePaperId(null);
+        clearParsedContent();
+        setErrorMessage(getUserErrorMessage(error, "Failed to load papers."));
+      } finally {
+        setIsLoadingLibrary(false);
+        setIsRefreshingLibrary(false);
+      }
+    },
+    [clearParsedContent, loadPaperDetails, setActivePaperId],
+  );
 
   useEffect(() => {
     if (!isHydrated || !token) {
@@ -136,6 +259,72 @@ export default function HomePage() {
 
     void loadPapers(token);
   }, [isHydrated, token, loadPapers]);
+
+  useEffect(() => {
+    if (
+      !token ||
+      !selectedPollingPaperId ||
+      selectedPollingStatus !== "parsing"
+    ) {
+      return;
+    }
+
+    const paperId = selectedPollingPaperId;
+    let isCancelled = false;
+    let isPolling = false;
+
+    const pollPaper = async () => {
+      if (isCancelled || isPolling || selectedPaperIdRef.current !== paperId) {
+        return;
+      }
+
+      isPolling = true;
+      try {
+        const paper = await getPaper(token, paperId);
+
+        if (isCancelled || selectedPaperIdRef.current !== paperId) {
+          return;
+        }
+
+        setSelectedPaper(paper);
+        syncPaperIntoLibrary(paper);
+
+        if (paper.status === "ready") {
+          setErrorMessage(null);
+          await loadParsedContent(paper.id, token);
+        }
+      } catch (error) {
+        if (isCancelled || selectedPaperIdRef.current !== paperId) {
+          return;
+        }
+
+        const message = getUserErrorMessage(
+          error,
+          "Failed to refresh parsing status.",
+        );
+        setErrorMessage(message);
+        setContentErrorMessage(message);
+      } finally {
+        isPolling = false;
+      }
+    };
+
+    void pollPaper();
+    const intervalId = window.setInterval(() => {
+      void pollPaper();
+    }, POLL_INTERVAL_MS);
+
+    return () => {
+      isCancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [
+    loadParsedContent,
+    selectedPollingPaperId,
+    selectedPollingStatus,
+    syncPaperIntoLibrary,
+    token,
+  ]);
 
   function handleTokenSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -158,7 +347,8 @@ export default function HomePage() {
     setTokenInput("");
     setPapers([]);
     setSelectedPaper(null);
-    setSelectedPaperId(null);
+    setActivePaperId(null);
+    clearParsedContent();
     setLibraryLoaded(false);
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -169,13 +359,15 @@ export default function HomePage() {
       return;
     }
 
+    setSuccessMessage(null);
     setErrorMessage(null);
+    setActivePaperId(paperId);
+    setSelectedPaper(null);
+    clearParsedContent();
     await loadPaperDetails(paperId, token);
   }
 
-  async function handleFileChange(
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) {
+  async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
 
     if (!file || !token) {
@@ -195,9 +387,14 @@ export default function HomePage() {
 
     try {
       const response = await uploadPaper(token, file);
+      setActivePaperId(response.paper.id);
+      setSelectedPaper(response.paper);
+      clearParsedContent();
       setErrorMessage(null);
       setSuccessMessage(
-        `Uploaded ${response.paper.original_filename}. The protected library has been refreshed.`,
+        response.paper.status === "parsing"
+          ? `Uploaded ${response.paper.original_filename}. Parsing has started in the background.`
+          : `Uploaded ${response.paper.original_filename}. The file is stored, but parsing is not running yet.`,
       );
       await loadPapers(token, response.paper.id);
     } catch (error) {
@@ -225,14 +422,14 @@ export default function HomePage() {
         Boolean(token) && libraryLoaded && !isLoadingLibrary && papers.length === 0,
     },
     { name: "uploading", active: isUploading },
-    {
-      name: "ready/list loaded",
-      active:
-        Boolean(token) && libraryLoaded && !isLoadingLibrary && papers.length > 0,
-    },
+    { name: "parsing", active: selectedPaper?.status === "parsing" },
+    { name: "ready", active: selectedPaper?.status === "ready" },
     { name: "selected paper", active: Boolean(selectedPaper) },
-    { name: "error", active: Boolean(errorMessage) },
+    { name: "error", active: Boolean(errorMessage || contentErrorMessage) },
   ];
+
+  const previewPages = paperPages.slice(0, PAGE_PREVIEW_LIMIT);
+  const previewChunks = paperChunks.slice(0, CHUNK_PREVIEW_LIMIT);
 
   if (!isHydrated) {
     return (
@@ -277,7 +474,7 @@ export default function HomePage() {
           <div className="gate-signals">
             <div>
               <strong>Current stage</strong>
-              <p>Protected upload and paper library only.</p>
+              <p>Protected upload, parsing, pages, and chunks preview.</p>
             </div>
             <div>
               <strong>Data boundary</strong>
@@ -285,7 +482,7 @@ export default function HomePage() {
             </div>
             <div>
               <strong>Road ahead</strong>
-              <p>Answers will later be citation-grounded inside the workspace.</p>
+              <p>Citation-grounded QA comes after retrieval and answer grounding.</p>
             </div>
           </div>
         </section>
@@ -297,7 +494,7 @@ export default function HomePage() {
     <main className="workspace-page">
       <header className="topbar">
         <div>
-          <p className="eyebrow">PaperPilot Stage 1B</p>
+          <p className="eyebrow">PaperPilot Stage 2B</p>
           <h1>AI Reading Workspace for Academic PDFs</h1>
         </div>
         <div className="topbar-actions">
@@ -312,16 +509,16 @@ export default function HomePage() {
         <div>
           <strong>Private beta notice</strong>
           <p>
-            This stage supports protected upload and paper library only. It is
-            not full authentication, and it is not yet parsing, grounded QA,
-            notes, or export.
+            This stage supports protected upload, background parsing, page
+            preview, and chunk preview. It is not full authentication, and it
+            does not implement citation-grounded QA yet.
           </p>
         </div>
         <div>
           <strong>Document caution</strong>
           <p>
             Do not upload sensitive documents. Private beta storage and access
-            are intentionally simple at this stage.
+            remain intentionally simple at this stage.
           </p>
         </div>
       </section>
@@ -347,14 +544,16 @@ export default function HomePage() {
               <p className="section-kicker">Upload entry</p>
               <h2>Protected paper intake</h2>
             </div>
-            <span className="chip">{isUploading ? "uploading" : "ready"}</span>
+            <span className="chip">
+              {isUploading ? "uploading" : selectedPaper?.status || "ready"}
+            </span>
           </div>
 
           <div className="upload-box">
             <p>
-              Stage 1B supports protected upload and library only. Parsing comes
-              next. Frontend validation rejects obvious non-PDF files before the
-              request is sent.
+              Stage 2B supports protected upload, parsing, and library-backed
+              pages/chunks preview. Parsing runs in the backend worker after
+              upload; citation-grounded QA comes later.
             </p>
             <p className="upload-support">
               Accepted file type: <strong>.pdf</strong>
@@ -379,7 +578,7 @@ export default function HomePage() {
           <div className="panel-heading library-heading">
             <div>
               <p className="section-kicker">Paper library</p>
-              <h2>Real papers from the backend</h2>
+              <h2>Protected papers from the backend</h2>
             </div>
             <div className="library-actions">
               <span className="chip muted">
@@ -407,8 +606,8 @@ export default function HomePage() {
             <div className="empty-card">
               <strong>Empty library</strong>
               <p>
-                Upload the first PDF to create a real paper record in the private
-                beta library.
+                Upload the first academic PDF to create a real parsing candidate
+                in the private beta library.
               </p>
             </div>
           ) : null}
@@ -423,13 +622,24 @@ export default function HomePage() {
                 }
                 onClick={() => void handlePaperSelection(paper.id)}
               >
-                <div>
+                <div className="library-card-header">
                   <strong>{paper.original_filename}</strong>
-                  <p>{formatFileSize(paper.file_size_bytes)}</p>
+                  <span className={`status-pill status-${paper.status} compact-pill`}>
+                    {formatStatusLabel(paper.status)}
+                  </span>
                 </div>
                 <div className="library-meta">
-                  <span>{paper.status}</span>
                   <span>{formatTimestamp(paper.created_at)}</span>
+                  <span>{formatFileSize(paper.file_size_bytes)}</span>
+                  <span className="library-preview-signal">
+                    {paper.status === "ready"
+                      ? "pages/chunks ready"
+                      : paper.status === "parsing"
+                        ? "parsing in background"
+                        : paper.status === "failed"
+                          ? "parse failed"
+                          : "upload stored"}
+                  </span>
                 </div>
               </button>
             ))}
@@ -440,10 +650,14 @@ export default function HomePage() {
           <div className="panel-heading">
             <div>
               <p className="section-kicker">Center panel</p>
-              <h2>PDF viewer placeholder</h2>
+              <h2>Parsing and content preview</h2>
             </div>
             <span className="chip">
-              {isLoadingPaper ? "loading paper" : selectedPaper ? selectedPaper.status : "no paper"}
+              {isLoadingPaper
+                ? "loading paper"
+                : selectedPaper
+                  ? formatStatusLabel(selectedPaper.status)
+                  : "no paper"}
             </span>
           </div>
 
@@ -456,7 +670,7 @@ export default function HomePage() {
                     <h3>{selectedPaper.original_filename}</h3>
                   </div>
                   <span className={`status-pill status-${selectedPaper.status}`}>
-                    {selectedPaper.status}
+                    {formatStatusLabel(selectedPaper.status)}
                   </span>
                 </div>
                 <div className="paper-summary-grid">
@@ -468,29 +682,75 @@ export default function HomePage() {
                     <span>Uploaded</span>
                     <strong>{formatTimestamp(selectedPaper.created_at)}</strong>
                   </div>
+                  <div>
+                    <span>Pages parsed</span>
+                    <strong>
+                      {selectedPaper.status === "ready" ? paperPages.length : "Pending"}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Chunks available</span>
+                    <strong>
+                      {selectedPaper.status === "ready" ? paperChunks.length : "Pending"}
+                    </strong>
+                  </div>
                 </div>
               </div>
+
+              {selectedPaper.status === "parsing" ? (
+                <div className="status-card status-parsing-card">
+                  <strong>Parsing in progress</strong>
+                  <p>
+                    PaperPilot is polling the backend every 2 seconds for this
+                    paper. Pages and chunks will appear here as soon as the worker
+                    finishes parsing.
+                  </p>
+                </div>
+              ) : null}
+
+              {selectedPaper.status === "failed" ? (
+                <div className="status-card status-failed-card">
+                  <strong>Parsing failed</strong>
+                  <p>{selectedPaper.error_message || "The backend reported a parsing failure."}</p>
+                </div>
+              ) : null}
+
+              {contentErrorMessage ? (
+                <div className="status-card status-failed-card">
+                  <strong>Content preview unavailable</strong>
+                  <p>{contentErrorMessage}</p>
+                </div>
+              ) : null}
 
               <div className="metadata-card">
                 <p className="section-kicker">Paper metadata</p>
                 <dl className="metadata-list">
                   <div>
                     <dt>Status</dt>
-                    <dd>{selectedPaper.status}</dd>
+                    <dd>{formatStatusLabel(selectedPaper.status)}</dd>
                   </div>
                   <div>
                     <dt>Content type</dt>
                     <dd>{selectedPaper.content_type}</dd>
                   </div>
                   <div>
-                    <dt>Paper ID</dt>
-                    <dd className="secondary-metadata">{selectedPaper.id}</dd>
+                    <dt>Current stage</dt>
+                    <dd>Protected upload, parsing, pages, and chunks preview only.</dd>
                   </div>
                 </dl>
-                <div className="debug-card">
-                  <p className="section-kicker">Development storage path</p>
-                  <code>{selectedPaper.storage_path}</code>
-                </div>
+                <details className="debug-card">
+                  <summary>Development details</summary>
+                  <div className="debug-content">
+                    <div>
+                      <p className="section-kicker">Paper ID</p>
+                      <code>{selectedPaper.id}</code>
+                    </div>
+                    <div>
+                      <p className="section-kicker">Storage path</p>
+                      <code>{selectedPaper.storage_path}</code>
+                    </div>
+                  </div>
+                </details>
               </div>
 
               <div className="viewer-placeholder">
@@ -498,8 +758,8 @@ export default function HomePage() {
                   <p className="section-kicker">PDF area placeholder</p>
                   <h3>{selectedPaper.original_filename}</h3>
                   <p>
-                    Real PDF rendering is deferred. This area is reserved for the
-                    paper itself, page navigation, and citation target location.
+                    Real PDF rendering is still deferred. This reserved area will
+                    later show the PDF, page navigation, and citation targets.
                   </p>
                   <div className="page-lines">
                     <span />
@@ -510,13 +770,90 @@ export default function HomePage() {
                   </div>
                 </div>
               </div>
+
+              {selectedPaper.status === "ready" ? (
+                <div className="content-preview-grid">
+                  <section className="preview-card">
+                    <div className="preview-card-header">
+                      <div>
+                        <p className="section-kicker">Pages preview</p>
+                        <h3>{paperPages.length} parsed pages</h3>
+                      </div>
+                      <span className="chip muted">
+                        {isLoadingContent ? "loading" : `${previewPages.length} shown`}
+                      </span>
+                    </div>
+                    {isLoadingContent ? (
+                      <p className="preview-empty">
+                        Loading page text previews from the protected parsing API.
+                      </p>
+                    ) : previewPages.length > 0 ? (
+                      <div className="preview-list">
+                        {previewPages.map((page) => (
+                          <article key={page.id} className="preview-entry">
+                            <div className="preview-meta-line">
+                              <strong>Page {page.page_number}</strong>
+                              <span>{page.char_count} chars</span>
+                            </div>
+                            <p>{truncatePreview(page.text, 320) || "No extractable text."}</p>
+                          </article>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="preview-empty">
+                        No parsed page text is available for preview yet.
+                      </p>
+                    )}
+                  </section>
+
+                  <section className="preview-card">
+                    <div className="preview-card-header">
+                      <div>
+                        <p className="section-kicker">Chunks preview</p>
+                        <h3>{paperChunks.length} stored chunks</h3>
+                      </div>
+                      <span className="chip muted">
+                        {isLoadingContent ? "loading" : `${previewChunks.length} shown`}
+                      </span>
+                    </div>
+                    {isLoadingContent ? (
+                      <p className="preview-empty">
+                        Loading page-aware chunk previews from the protected parsing API.
+                      </p>
+                    ) : previewChunks.length > 0 ? (
+                      <div className="preview-list">
+                        {previewChunks.map((chunk) => (
+                          <article key={chunk.id} className="preview-entry">
+                            <div className="preview-meta-line chunk-meta-line">
+                              <strong>Chunk {chunk.chunk_index}</strong>
+                              <span>
+                                pages {chunk.page_start}-{chunk.page_end}
+                              </span>
+                            </div>
+                            <div className="chunk-submeta">
+                              <span>{chunk.section || "No section heuristic"}</span>
+                              <span>{chunk.char_count} chars</span>
+                            </div>
+                            <p>{truncatePreview(chunk.text, 340) || "No chunk text available."}</p>
+                          </article>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="preview-empty">
+                        No stored chunks are available for preview yet.
+                      </p>
+                    )}
+                  </section>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="empty-card tall">
               <strong>No paper selected</strong>
               <p>
                 Choose a paper from the library after upload. This center panel
-                will later host the real PDF reader, page navigation, and citation targets.
+                shows real parsing status now, and it will later host the PDF
+                reader, page navigation, and citation targets.
               </p>
             </div>
           )}
@@ -528,7 +865,7 @@ export default function HomePage() {
               <p className="section-kicker">Right panel</p>
               <h2>Workspace tabs</h2>
             </div>
-            <span className="chip muted">placeholders for next slices</span>
+            <span className="chip muted">future reading workflow modules</span>
           </div>
 
           <div className="tabs">
@@ -546,30 +883,38 @@ export default function HomePage() {
           <div className="tab-stack">
             <div className="tab-card">
               <p className="section-kicker">Paper Map</p>
-              <h3>Structured reading comes next</h3>
+              <h3>Coming after content foundation</h3>
               <p>
-                The future Paper Map will summarize problem, method, experiments,
-                and limitations so the user understands the paper before asking
-                isolated questions.
+                Parsing, pages, and chunks are live now. Paper Map generation
+                comes after this content foundation is in place.
               </p>
             </div>
 
             <div className="tab-card">
               <p className="section-kicker">Ask</p>
-              <h3>Not generic chat</h3>
+              <h3>Citation-grounded QA comes later</h3>
               <p>
-                Answers will later be citation-grounded against paper pages and
-                chunks. This stage deliberately stops at protected upload and
-                library behavior.
+                This is not generic chat. The Ask tab will open only after
+                retrieval and citation-required answer generation are added.
               </p>
             </div>
 
             <div className="tab-card">
-              <p className="section-kicker">Read and Notes</p>
+              <p className="section-kicker">Read</p>
+              <h3>Pages and chunks are now visible</h3>
               <p>
-                Reading modes, persistent notes, and Markdown export remain part
-                of the fixed product loop. They are not removed, only deferred to
-                later slices.
+                The Read flow can already inspect parsed pages and page-aware
+                chunks. Guided reading modes come after the current content
+                preview slice.
+              </p>
+            </div>
+
+            <div className="tab-card">
+              <p className="section-kicker">Notes</p>
+              <h3>Still part of the fixed loop</h3>
+              <p>
+                Persistent notes and Markdown export are intentionally deferred,
+                not removed from the product scope.
               </p>
             </div>
           </div>
