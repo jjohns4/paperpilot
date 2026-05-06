@@ -45,3 +45,16 @@ Check:
 4. API contract exists.
 5. Evaluation or smoke plan exists.
 6. Demo screenshots or video can be produced.
+
+
+## External Use
+
+Before sharing with users, check:
+
+1. Docker Compose deployment path exists.
+2. Access token gate exists.
+3. Upload size limit exists.
+4. Protected APIs require token.
+5. Users are warned not to upload sensitive documents.
+6. README explains private beta deployment.
+7. Database and upload persistence are documented.

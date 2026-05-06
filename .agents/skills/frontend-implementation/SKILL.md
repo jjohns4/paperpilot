@@ -63,3 +63,14 @@ Right side:
 - Commands run:
 - Not tested:
 - Risks:
+
+
+## Required UI Standard
+
+Frontend implementation must follow:
+
+- docs/09_UI_PRODUCT_STANDARD.md
+
+The final UI must be workspace-first.
+
+A frontend task is not acceptable if it only produces a generic landing page or a generic chat interface.

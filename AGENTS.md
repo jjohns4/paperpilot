@@ -21,6 +21,8 @@ Read these before implementation tasks:
 1. docs/00_PROJECT_CONSTITUTION.md
 2. docs/07_TECH_STACK_LOCK.md
 3. docs/08_COMPLETE_BETA_BAR.md
+4. docs/09_UI_PRODUCT_STANDARD.md
+5. docs/10_EXTERNAL_USE_AND_DEPLOYMENT.md
 4. docs/01_PRODUCT_DEFINITION.md
 5. docs/02_SCOPE_BOUNDARY.md
 6. docs/03_WORKFLOW_AND_RESPONSIBILITIES.md
@@ -222,3 +224,20 @@ After coding:
 4. Report what was not tested.
 5. Report risks.
 6. Wait for review before continuing.
+
+
+## UI and External Use Rules
+
+Frontend work must follow:
+
+- docs/09_UI_PRODUCT_STANDARD.md
+
+Deployment and external-use work must follow:
+
+- docs/10_EXTERNAL_USE_AND_DEPLOYMENT.md
+
+PaperPilot must not remain a local-only tool.
+
+PaperPilot Complete Beta must be shareable as a private beta web product through single-machine Docker Compose deployment.
+
+The final UI must be a usable reading workspace, not a rough landing page or generic chat shell.
