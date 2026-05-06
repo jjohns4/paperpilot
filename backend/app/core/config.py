@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
@@ -24,11 +24,26 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://paperpilot:paperpilot@localhost:5432/paperpilot"
     redis_url: str = "redis://localhost:6379/0"
     upload_dir: str = "../storage/uploads"
+    cors_allowed_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ]
+    )
     paperpilot_access_token: SecretStr | None = None
     upload_max_mb: int = 50
     openai_api_key: SecretStr | None = None
     openai_default_model: str = "gpt-5.5"
     openai_embedding_model: str = "text-embedding-3-small"
+
+    @field_validator("cors_allowed_origins", mode="before")
+    @classmethod
+    def parse_cors_allowed_origins(cls, value: object) -> object:
+        """Allow comma-separated env values for local frontend origins."""
+
+        if isinstance(value, str):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
 
 
 @lru_cache

@@ -1,12 +1,13 @@
-# Frontend Foundation
+# Frontend Stage 1B
 
-This directory contains the minimal PaperPilot frontend foundation:
+This directory now contains the first real frontend product slice for PaperPilot:
 
-- Next.js App Router metadata and config
-- TypeScript and Tailwind-compatible setup
-- a non-functional product shell that shows the future reading workspace shape
+- a private beta access token gate
+- a real paper upload flow against the backend
+- a real paper library loaded from `/api/papers`
+- a workspace-first layout with center PDF placeholder and right-side reading tabs
 
-This is frontend foundation work only. It is not Complete Beta by itself and does not implement real upload, backend calls, PDF rendering, grounded QA, notes persistence, or export logic.
+This is Stage 1B, not Complete Beta. It supports protected upload and library behavior only. It does not yet implement PDF rendering, parsing, grounded QA, notes persistence, or export.
 
 ## Local Setup
 
@@ -19,12 +20,24 @@ cd frontend
 npm install
 ```
 
+Backend must already be running for the app to work correctly.
+
+Frontend API base URL is configured through `NEXT_PUBLIC_API_BASE_URL`.
+For local development the default is:
+
+```bash
+NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
+```
+
 Run the local frontend:
 
 ```bash
 cd frontend
 npm run dev
 ```
+
+Stage 1B also requires entering the private beta access token in the browser.
+The token is stored in localStorage for beta convenience; this is not full authentication.
 
 ## Governing Docs
 

@@ -1,265 +1,541 @@
-const workflow = [
-  "Upload PDF",
-  "Paper Map",
-  "Grounded QA",
-  "Notes",
-  "Markdown Export",
-];
+"use client";
 
-const tabs = ["Paper Map", "Ask", "Read", "Notes"];
+import { useCallback, useEffect, useRef, useState } from "react";
 
-const states = [
-  {
-    name: "empty",
-    detail: "No paper selected yet. Upload entry and library stay visible.",
-  },
-  {
-    name: "uploading",
-    detail: "The file is entering the workspace with progress and validation.",
-  },
-  {
-    name: "parsing",
-    detail: "The system is extracting structure, pages, and section signals.",
-  },
-  {
-    name: "ready",
-    detail: "Paper map, reading modes, and source-aware questioning are available.",
-  },
-  {
-    name: "asking",
-    detail: "An evidence-grounded answer is being prepared with citation slots.",
-  },
-  {
-    name: "error",
-    detail: "Failures must be visible to the user, not hidden in the console.",
-  },
-];
+import { ApiClientError, getPaper, listPapers, uploadPaper } from "@/lib/api";
+import type { Paper } from "@/lib/types";
 
-const libraryItems = [
-  {
-    title: "Attention Is All You Need",
-    meta: "Placeholder paper card",
-    status: "Ready shell",
-  },
-  {
-    title: "Retrieval-Augmented Generation Survey",
-    meta: "Placeholder paper card",
-    status: "Parsing shell",
-  },
-  {
-    title: "Vision Transformer Notes",
-    meta: "Placeholder paper card",
-    status: "Empty shell",
-  },
-];
+const TOKEN_STORAGE_KEY = "paperpilot.beta_access_token";
+const WORKSPACE_TABS = ["Paper Map", "Ask", "Read", "Notes"];
+
+function formatFileSize(fileSizeBytes: number): string {
+  if (fileSizeBytes < 1024) {
+    return `${fileSizeBytes} B`;
+  }
+  if (fileSizeBytes < 1024 * 1024) {
+    return `${(fileSizeBytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(fileSizeBytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatTimestamp(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString();
+}
+
+function getUserErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiClientError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return fallback;
+}
+
+function isPdfUploadCandidate(file: File): boolean {
+  const lowerName = file.name.toLowerCase();
+  const isPdfName = lowerName.endsWith(".pdf");
+  const isAllowedType =
+    !file.type ||
+    file.type === "application/pdf" ||
+    file.type === "application/octet-stream";
+
+  return isPdfName && isAllowedType;
+}
 
 export default function HomePage() {
-  return (
-    <main className="shell">
-      <section className="hero">
-        <div className="hero-copy">
-          <p className="eyebrow">PaperPilot foundation shell</p>
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [tokenInput, setTokenInput] = useState("");
+  const [papers, setPapers] = useState<Paper[]>([]);
+  const [selectedPaper, setSelectedPaper] = useState<Paper | null>(null);
+  const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
+  const [isLoadingLibrary, setIsLoadingLibrary] = useState(false);
+  const [isLoadingPaper, setIsLoadingPaper] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [libraryLoaded, setLibraryLoaded] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const savedToken = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (savedToken) {
+      setToken(savedToken);
+      setTokenInput(savedToken);
+    }
+    setIsHydrated(true);
+  }, []);
+
+  const loadPaperDetails = useCallback(async (paperId: string, activeToken: string) => {
+    setIsLoadingPaper(true);
+    try {
+      const paper = await getPaper(activeToken, paperId);
+      setSelectedPaper(paper);
+      setSelectedPaperId(paper.id);
+    } catch (error) {
+      setErrorMessage(
+        getUserErrorMessage(error, "Failed to load paper details."),
+      );
+    } finally {
+      setIsLoadingPaper(false);
+    }
+  }, []);
+
+  const loadPapers = useCallback(async (activeToken: string, focusPaperId?: string) => {
+    setIsLoadingLibrary(true);
+    setLibraryLoaded(false);
+    try {
+      const response = await listPapers(activeToken);
+      setPapers(response.papers);
+      setLibraryLoaded(true);
+
+      const nextSelectedId =
+        focusPaperId ||
+        (selectedPaperId &&
+        response.papers.some((paper) => paper.id === selectedPaperId)
+          ? selectedPaperId
+          : response.papers[0]?.id);
+
+      if (nextSelectedId) {
+        await loadPaperDetails(nextSelectedId, activeToken);
+      } else {
+        setSelectedPaper(null);
+        setSelectedPaperId(null);
+      }
+    } catch (error) {
+      setPapers([]);
+      setSelectedPaper(null);
+      setSelectedPaperId(null);
+      setErrorMessage(getUserErrorMessage(error, "Failed to load papers."));
+    } finally {
+      setIsLoadingLibrary(false);
+    }
+  }, [loadPaperDetails, selectedPaperId]);
+
+  useEffect(() => {
+    if (!isHydrated || !token) {
+      return;
+    }
+
+    void loadPapers(token);
+  }, [isHydrated, token, loadPapers]);
+
+  function handleTokenSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cleanedToken = tokenInput.trim();
+
+    if (!cleanedToken) {
+      setErrorMessage("Enter the private beta access token to continue.");
+      return;
+    }
+
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, cleanedToken);
+    setToken(cleanedToken);
+    setErrorMessage(null);
+    setSuccessMessage("Private beta token stored locally in this browser.");
+  }
+
+  function handleResetToken() {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    setToken(null);
+    setTokenInput("");
+    setPapers([]);
+    setSelectedPaper(null);
+    setSelectedPaperId(null);
+    setLibraryLoaded(false);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+  }
+
+  async function handlePaperSelection(paperId: string) {
+    if (!token) {
+      return;
+    }
+
+    setErrorMessage(null);
+    await loadPaperDetails(paperId, token);
+  }
+
+  async function handleFileChange(
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0];
+
+    if (!file || !token) {
+      return;
+    }
+
+    setSuccessMessage(null);
+
+    if (!isPdfUploadCandidate(file)) {
+      setErrorMessage("Only PDF files can be uploaded in this stage.");
+      event.target.value = "";
+      return;
+    }
+
+    setIsUploading(true);
+    setErrorMessage(null);
+
+    try {
+      const response = await uploadPaper(token, file);
+      setSuccessMessage(
+        `Uploaded ${response.paper.original_filename}. The protected library has been refreshed.`,
+      );
+      await loadPapers(token, response.paper.id);
+    } catch (error) {
+      setErrorMessage(getUserErrorMessage(error, "Upload failed."));
+    } finally {
+      setIsUploading(false);
+      event.target.value = "";
+    }
+  }
+
+  const currentStates = [
+    { name: "no token", active: !token },
+    {
+      name: "empty library",
+      active:
+        Boolean(token) && libraryLoaded && !isLoadingLibrary && papers.length === 0,
+    },
+    { name: "uploading", active: isUploading },
+    {
+      name: "ready/list loaded",
+      active:
+        Boolean(token) && libraryLoaded && !isLoadingLibrary && papers.length > 0,
+    },
+    { name: "selected paper", active: Boolean(selectedPaper) },
+    { name: "error", active: Boolean(errorMessage) },
+  ];
+
+  if (!isHydrated) {
+    return (
+      <main className="gate-shell">
+        <section className="gate-card">
+          <p className="eyebrow">Preparing workspace</p>
           <h1>AI Reading Workspace for Academic PDFs</h1>
-          <p className="lede">
-            PaperPilot is a structured paper-reading workspace, not a generic
-            chat product. The interface is shaped around evidence-grounded
-            answers, visible citations, reusable notes, and Markdown export.
+          <p className="support-copy">
+            Loading the local private beta access state for this browser.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!token) {
+    return (
+      <main className="gate-shell">
+        <section className="gate-card">
+          <p className="eyebrow">Private beta access</p>
+          <h1>AI Reading Workspace for Academic PDFs</h1>
+          <p className="support-copy">
+            PaperPilot is a private beta reading workspace for academic PDFs.
+            This gate is not full authentication. It stores a beta access token
+            locally so the app can call protected paper APIs.
+          </p>
+          <form className="gate-form" onSubmit={handleTokenSubmit}>
+            <label className="field">
+              <span>Beta access token</span>
+              <input
+                type="password"
+                value={tokenInput}
+                onChange={(event) => setTokenInput(event.target.value)}
+                placeholder="Enter PAPERPILOT_ACCESS_TOKEN"
+              />
+            </label>
+            <button type="submit" className="primary-action">
+              Enter private beta
+            </button>
+          </form>
+          {errorMessage ? <p className="banner error">{errorMessage}</p> : null}
+          <div className="gate-signals">
+            <div>
+              <strong>Current stage</strong>
+              <p>Protected upload and paper library only.</p>
+            </div>
+            <div>
+              <strong>Data boundary</strong>
+              <p>Do not upload sensitive or private documents.</p>
+            </div>
+            <div>
+              <strong>Road ahead</strong>
+              <p>Answers will later be citation-grounded inside the workspace.</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  return (
+    <main className="workspace-page">
+      <header className="topbar">
+        <div>
+          <p className="eyebrow">PaperPilot Stage 1B</p>
+          <h1>AI Reading Workspace for Academic PDFs</h1>
+        </div>
+        <div className="topbar-actions">
+          <span className="chip accent">Private beta token saved locally</span>
+          <button type="button" className="secondary-action" onClick={handleResetToken}>
+            Change token
+          </button>
+        </div>
+      </header>
+
+      <section className="beta-notice">
+        <div>
+          <strong>Private beta notice</strong>
+          <p>
+            This stage supports protected upload and paper library only. It is
+            not full authentication, and it is not yet parsing, grounded QA,
+            notes, or export.
           </p>
         </div>
-        <div className="hero-note">
-          <p className="note-label">Reading promise</p>
-          <ul>
-            <li>Understand the paper before asking scattered questions.</li>
-            <li>Keep source pages and citations visible in the workflow.</li>
-            <li>Save notes that survive beyond a temporary chat thread.</li>
-          </ul>
+        <div>
+          <strong>Document caution</strong>
+          <p>
+            Do not upload sensitive documents. Private beta storage and access
+            are intentionally simple at this stage.
+          </p>
         </div>
       </section>
+
+      {errorMessage ? <p className="banner error">{errorMessage}</p> : null}
+      {successMessage ? <p className="banner success">{successMessage}</p> : null}
 
       <section className="flow-strip" aria-label="Product flow">
         <p className="section-kicker">Fixed product flow</p>
         <div className="flow-line">
-          {workflow.map((step, index) => (
-            <span key={step} className="flow-step">
-              {step}
-              {index < workflow.length - 1 ? <em>→</em> : null}
-            </span>
-          ))}
+          <span className="flow-step">Upload PDF</span>
+          <span className="flow-step">Paper Map</span>
+          <span className="flow-step">Grounded QA</span>
+          <span className="flow-step">Notes</span>
+          <span className="flow-step">Markdown Export</span>
         </div>
       </section>
 
-      <section className="overview-grid">
-        <article className="panel upload-panel">
+      <section className="workspace-grid">
+        <aside className="workspace-panel left-rail">
           <div className="panel-heading">
-            <p className="section-kicker">Upload entry placeholder</p>
-            <span className="status-chip">non-functional</span>
-          </div>
-          <h2>Drop a paper into the workspace</h2>
-          <p>
-            Future behavior lives here: file validation, upload progress,
-            parsing status, and entry into the reading workspace.
-          </p>
-          <div className="upload-dropzone">
             <div>
-              <strong>PDF input</strong>
-              <p>Single-paper reading flow only.</p>
+              <p className="section-kicker">Upload entry</p>
+              <h2>Protected paper intake</h2>
             </div>
-            <button type="button">Choose PDF</button>
+            <span className="chip">{isUploading ? "uploading" : "ready"}</span>
           </div>
-        </article>
 
-        <article className="panel library-panel">
-          <div className="panel-heading">
-            <p className="section-kicker">Paper library placeholder</p>
-            <span className="status-chip muted">future persistence</span>
+          <div className="upload-box">
+            <p>
+              Upload a single academic PDF into the private beta library. Frontend
+              validation rejects obvious non-PDF files before the request is sent.
+            </p>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden-input"
+              onChange={handleFileChange}
+            />
+            <button
+              type="button"
+              className="primary-action"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isUploading}
+            >
+              {isUploading ? "Uploading PDF..." : "Upload PDF"}
+            </button>
           </div>
-          <h2>Library view should feel like a reading queue</h2>
+
+          <div className="panel-heading">
+            <div>
+              <p className="section-kicker">Paper library</p>
+              <h2>Real papers from the backend</h2>
+            </div>
+            <span className="chip muted">
+              {isLoadingLibrary ? "loading" : `${papers.length} papers`}
+            </span>
+          </div>
+
+          {isLoadingLibrary ? (
+            <div className="empty-card">
+              <strong>Loading library</strong>
+              <p>Protected paper records are being loaded from `/api/papers`.</p>
+            </div>
+          ) : null}
+
+          {!isLoadingLibrary && papers.length === 0 ? (
+            <div className="empty-card">
+              <strong>Empty library</strong>
+              <p>
+                Upload the first PDF to create a real paper record in the private
+                beta library.
+              </p>
+            </div>
+          ) : null}
+
           <div className="library-list">
-            {libraryItems.map((item) => (
-              <div key={item.title} className="library-card">
+            {papers.map((paper) => (
+              <button
+                key={paper.id}
+                type="button"
+                className={
+                  paper.id === selectedPaperId ? "library-card active" : "library-card"
+                }
+                onClick={() => void handlePaperSelection(paper.id)}
+              >
                 <div>
-                  <strong>{item.title}</strong>
-                  <p>{item.meta}</p>
+                  <strong>{paper.original_filename}</strong>
+                  <p>{formatFileSize(paper.file_size_bytes)}</p>
                 </div>
-                <span>{item.status}</span>
-              </div>
+                <div className="library-meta">
+                  <span>{paper.status}</span>
+                  <span>{formatTimestamp(paper.created_at)}</span>
+                </div>
+              </button>
             ))}
           </div>
-        </article>
-      </section>
+        </aside>
 
-      <section className="workspace-shell">
-        <div className="workspace-header">
-          <div>
-            <p className="section-kicker">Reading workspace preview</p>
-            <h2>Future complete product shape</h2>
+        <section className="workspace-panel viewer-panel">
+          <div className="panel-heading">
+            <div>
+              <p className="section-kicker">Center panel</p>
+              <h2>PDF viewer placeholder</h2>
+            </div>
+            <span className="chip">
+              {isLoadingPaper ? "loading paper" : selectedPaper ? selectedPaper.status : "no paper"}
+            </span>
           </div>
-          <div className="workspace-badges">
-            <span>Evidence-grounded</span>
-            <span>Citation-aware</span>
-            <span>Notes-first</span>
-            <span>Export-ready</span>
-          </div>
-        </div>
 
-        <div className="workspace-grid">
-          <article className="panel viewer-panel">
-            <div className="panel-heading">
-              <p className="section-kicker">Left panel</p>
-              <span className="status-chip">PDF viewer placeholder</span>
-            </div>
-            <div className="viewer-surface">
-              <div className="viewer-toolbar">
-                <span>Page 4 of 12</span>
-                <span>Citation target area later</span>
-              </div>
-              <div className="viewer-page">
-                <div className="page-ruler" />
-                <div className="page-lines">
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                  <span />
-                </div>
-              </div>
-              <div className="viewer-footer">
-                <strong>Purpose</strong>
-                <p>
-                  This area is for paper reading, page navigation, and citation
-                  grounding, not for a standalone chatbot canvas.
-                </p>
-              </div>
-            </div>
-          </article>
-
-          <article className="panel side-panel">
-            <div className="panel-heading">
-              <p className="section-kicker">Right panel</p>
-              <span className="status-chip">workspace tabs placeholder</span>
-            </div>
-
-            <div className="tabs">
-              {tabs.map((tab, index) => (
-                <button
-                  key={tab}
-                  type="button"
-                  className={index === 0 ? "tab active" : "tab"}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-
-            <div className="tab-surface">
-              <div className="map-card">
-                <p className="card-label">Paper Map</p>
-                <h3>Structured understanding before free-form questioning</h3>
-                <ul>
-                  <li>Problem, method, experiment, and limitation anchors</li>
-                  <li>Section-aware navigation hooks</li>
-                  <li>Reading-mode entry points for skim and deep read</li>
-                </ul>
+          {selectedPaper ? (
+            <div className="paper-detail-grid">
+              <div className="metadata-card">
+                <p className="section-kicker">Selected paper metadata</p>
+                <dl className="metadata-list">
+                  <div>
+                    <dt>ID</dt>
+                    <dd>{selectedPaper.id}</dd>
+                  </div>
+                  <div>
+                    <dt>Original filename</dt>
+                    <dd>{selectedPaper.original_filename}</dd>
+                  </div>
+                  <div>
+                    <dt>Status</dt>
+                    <dd>{selectedPaper.status}</dd>
+                  </div>
+                  <div>
+                    <dt>File size</dt>
+                    <dd>{formatFileSize(selectedPaper.file_size_bytes)}</dd>
+                  </div>
+                  <div>
+                    <dt>Created at</dt>
+                    <dd>{formatTimestamp(selectedPaper.created_at)}</dd>
+                  </div>
+                  <div>
+                    <dt>Storage path</dt>
+                    <dd>{selectedPaper.storage_path}</dd>
+                  </div>
+                </dl>
               </div>
 
-              <div className="ask-card">
-                <p className="card-label">Ask</p>
-                <blockquote>
-                  “How does the method differ from prior attention models?”
-                </blockquote>
-                <div className="answer-shell">
+              <div className="viewer-placeholder">
+                <div className="viewer-page">
+                  <p className="section-kicker">PDF area placeholder</p>
+                  <h3>{selectedPaper.original_filename}</h3>
                   <p>
-                    Answer placeholder with visible citation chips and evidence
-                    boundaries.
+                    Real PDF rendering is deferred. This area is reserved for the
+                    paper itself, page navigation, and citation target location.
                   </p>
-                  <div className="citation-row">
-                    <span>[p.4 chunk-12]</span>
-                    <span>[p.5 chunk-16]</span>
+                  <div className="page-lines">
+                    <span />
+                    <span />
+                    <span />
+                    <span />
+                    <span />
                   </div>
                 </div>
               </div>
-
-              <div className="read-notes-grid">
-                <div className="mini-card">
-                  <p className="card-label">Read</p>
-                  <p>
-                    Reading modes preview: quick skim, method deep read,
-                    experiment analysis, interview explanation.
-                  </p>
-                </div>
-                <div className="mini-card">
-                  <p className="card-label">Notes</p>
-                  <p>
-                    Persistent note slots belong here, followed by Markdown
-                    export, not buried inside chat transcripts.
-                  </p>
-                </div>
-              </div>
             </div>
-          </article>
-        </div>
-      </section>
+          ) : (
+            <div className="empty-card tall">
+              <strong>No paper selected</strong>
+              <p>
+                Choose a paper from the library after upload. This center panel
+                will later host the real PDF reader, page navigation, and citation targets.
+              </p>
+            </div>
+          )}
+        </section>
 
-      <section className="state-section">
-        <div className="state-header">
-          <div>
-            <p className="section-kicker">Visible UI states</p>
-            <h2>Operational states must be obvious</h2>
+        <aside className="workspace-panel right-rail">
+          <div className="panel-heading">
+            <div>
+              <p className="section-kicker">Right panel</p>
+              <h2>Workspace tabs</h2>
+            </div>
+            <span className="chip muted">placeholders for next slices</span>
           </div>
-          <p>
-            These placeholders exist now so the frontend does not collapse into
-            a generic box-and-chat demo later.
-          </p>
-        </div>
-        <div className="state-grid">
-          {states.map((state) => (
-            <article key={state.name} className="state-card">
-              <p className="state-name">{state.name}</p>
-              <p>{state.detail}</p>
-            </article>
-          ))}
-        </div>
+
+          <div className="tabs">
+            {WORKSPACE_TABS.map((tab, index) => (
+              <button
+                key={tab}
+                type="button"
+                className={index === 0 ? "tab active" : "tab"}
+              >
+                {tab}
+              </button>
+            ))}
+          </div>
+
+          <div className="tab-stack">
+            <div className="tab-card">
+              <p className="section-kicker">Paper Map</p>
+              <h3>Structured reading comes next</h3>
+              <p>
+                The future Paper Map will summarize problem, method, experiments,
+                and limitations so the user understands the paper before asking
+                isolated questions.
+              </p>
+            </div>
+
+            <div className="tab-card">
+              <p className="section-kicker">Ask</p>
+              <h3>Not generic chat</h3>
+              <p>
+                Answers will later be citation-grounded against paper pages and
+                chunks. This stage deliberately stops at protected upload and
+                library behavior.
+              </p>
+            </div>
+
+            <div className="tab-card">
+              <p className="section-kicker">Read and Notes</p>
+              <p>
+                Reading modes, persistent notes, and Markdown export remain part
+                of the fixed product loop. They are not removed, only deferred to
+                later slices.
+              </p>
+            </div>
+          </div>
+
+          <div className="state-grid">
+            {currentStates.map((state) => (
+              <div
+                key={state.name}
+                className={state.active ? "state-card active" : "state-card"}
+              >
+                <span>{state.name}</span>
+              </div>
+            ))}
+          </div>
+        </aside>
       </section>
     </main>
   );
