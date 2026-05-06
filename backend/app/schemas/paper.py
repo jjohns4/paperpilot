@@ -1,0 +1,46 @@
+"""Pydantic response schemas for paper APIs."""
+
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
+
+
+class PaperStatus(StrEnum):
+    """Allowed paper processing states."""
+
+    UPLOADED = "uploaded"
+    PARSING = "parsing"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class PaperResponse(BaseModel):
+    """Paper metadata returned by protected APIs."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str | None
+    original_filename: str
+    stored_filename: str
+    storage_path: str
+    content_type: str
+    file_size_bytes: int
+    status: PaperStatus
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PaperListResponse(BaseModel):
+    """List response for uploaded papers."""
+
+    papers: list[PaperResponse]
+
+
+class PaperUploadResponse(BaseModel):
+    """Upload response wrapping the created paper record."""
+
+    paper: PaperResponse
