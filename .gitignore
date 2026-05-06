@@ -23,7 +23,10 @@ yarn-error.log*
 pnpm-debug.log*
 
 uploads/
-storage/
+storage/*
+!storage/
+!storage/uploads/
+!storage/uploads/.gitkeep
 data/
 *.sqlite3
 *.db
