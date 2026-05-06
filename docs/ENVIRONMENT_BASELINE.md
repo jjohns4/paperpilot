@@ -94,3 +94,12 @@ Codex must stop and report if a task requires:
 - Backend conda environment has been created and activated successfully during setup.
 - Docker Compose V2 has been installed successfully.
 - Node.js and npm match the locked frontend environment.
+
+
+## Confirmed Environment Status
+
+- Backend conda environment `paperpilot-py311` has been created.
+- Backend runtime is locked to Python 3.11.
+- Docker Compose V2 is confirmed available.
+- Node.js 20.x and npm 10.x are confirmed available.
+- Codex may use Docker Compose only when a task explicitly allows it.
