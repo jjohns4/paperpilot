@@ -23,7 +23,7 @@ export function AppShell({
     <main className="workspace-page">
       <header className="topbar">
         <div>
-          <p className="eyebrow">PaperPilot Stage 3D</p>
+          <p className="eyebrow">PaperPilot Stage 3E</p>
           <h1>AI Reading Workspace for Academic PDFs</h1>
         </div>
         <div className="topbar-actions">
@@ -38,9 +38,10 @@ export function AppShell({
         <div>
           <strong>Private beta notice</strong>
           <p>
-            This stage supports protected upload, parsing, pages and chunks
-            preview, and citation-grounded QA in the Ask tab. It is still a
-            private beta access gate, not full authentication.
+            This stage supports protected upload, parsing, UI-triggered AI
+            search preparation, pages and chunks preview, and citation-grounded
+            QA in the Ask tab. It is still a private beta access gate, not full
+            authentication.
           </p>
         </div>
         <div>

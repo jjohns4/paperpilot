@@ -114,6 +114,17 @@ export async function listPaperChunks(
   return parseResponse<PaperChunksResponse>(response);
 }
 
+export async function enqueuePaperEmbeddings(
+  token: string,
+  paperId: string,
+): Promise<Paper> {
+  const response = await fetch(`${API_BASE_URL}/api/papers/${paperId}/embeddings`, {
+    method: "POST",
+    headers: buildProtectedHeaders(token),
+  });
+  return parseResponse<Paper>(response);
+}
+
 export async function askPaperQuestion(
   token: string,
   paperId: string,

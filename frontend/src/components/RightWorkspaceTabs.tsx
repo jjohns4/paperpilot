@@ -13,6 +13,13 @@ type WorkspaceState = {
   active: boolean;
 };
 
+type AskReadiness = {
+  title: string;
+  message: string;
+  tone: "default" | "progress" | "ready" | "error";
+  canGenerateEmbeddings: boolean;
+};
+
 type RightWorkspaceTabsProps = {
   currentStates: WorkspaceState[];
   selectedPaper: Paper | null;
@@ -23,9 +30,12 @@ type RightWorkspaceTabsProps = {
   qaAnswer: QAAnswer | null;
   qaErrorMessage: string | null;
   askDisabledReason: string | null;
+  askReadiness: AskReadiness;
+  isStartingEmbeddings: boolean;
   onQuestionChange: (value: string) => void;
   onRetrievalModeChange: (value: RetrievalMode) => void;
   onTopKChange: (value: number) => void;
+  onGenerateEmbeddings: () => void;
   onSubmitQuestion: () => void;
 };
 
@@ -41,12 +51,39 @@ export function RightWorkspaceTabs({
   qaAnswer,
   qaErrorMessage,
   askDisabledReason,
+  askReadiness,
+  isStartingEmbeddings,
   onQuestionChange,
   onRetrievalModeChange,
   onTopKChange,
+  onGenerateEmbeddings,
   onSubmitQuestion,
 }: RightWorkspaceTabsProps) {
   const [activeTab, setActiveTab] = useState<TabKey>("Ask");
+  const askReadinessClassName =
+    askReadiness.tone === "ready"
+      ? "status-card status-ready-card ask-readiness-card"
+      : askReadiness.tone === "progress"
+        ? "status-card status-parsing-card ask-readiness-card"
+        : askReadiness.tone === "error"
+          ? "status-card status-failed-card ask-readiness-card"
+          : "status-card ask-readiness-card";
+  const askStatusChip =
+    !selectedPaper || selectedPaper.status !== "ready"
+      ? null
+      : selectedPaper.embedding_status === "ready"
+        ? "AI ready"
+        : selectedPaper.embedding_status === "embedding" || isStartingEmbeddings
+          ? "Preparing AI"
+          : selectedPaper.embedding_status === "failed"
+            ? "Embedding failed"
+            : "Parsed";
+  const showAskDisabledHint = Boolean(
+    askDisabledReason &&
+      (askReadiness.tone === "ready" ||
+        (selectedPaper?.status === "ready" &&
+          selectedPaper.embedding_status === "ready")),
+  );
 
   return (
     <aside className="workspace-panel right-rail">
@@ -97,7 +134,32 @@ export function RightWorkspaceTabs({
             <div className="ask-signals">
               <span className="chip accent">Private beta</span>
               <span className="chip muted">Do not upload sensitive documents</span>
-              <span className="chip">Parsed + embedded paper required</span>
+              <span className="chip">Protected upload, parsing, embeddings, Ask</span>
+            </div>
+
+            <div className={askReadinessClassName}>
+              <div className="ask-readiness-header">
+                <div>
+                  <strong>{askReadiness.title}</strong>
+                  <p>{askReadiness.message}</p>
+                </div>
+                {askStatusChip ? <span className="chip">{askStatusChip}</span> : null}
+              </div>
+
+              {askReadiness.canGenerateEmbeddings ? (
+                <div className="ask-readiness-actions">
+                  <button
+                    type="button"
+                    className="secondary-action"
+                    onClick={onGenerateEmbeddings}
+                    disabled={isStartingEmbeddings}
+                  >
+                    {selectedPaper?.embedding_status === "failed"
+                      ? "Retry embeddings"
+                      : "Generate embeddings"}
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             <div className="ask-form">
@@ -149,11 +211,8 @@ export function RightWorkspaceTabs({
                 {isAsking ? "Asking..." : "Ask paper"}
               </button>
 
-              {askDisabledReason ? (
-                <div className="status-card status-parsing-card compact-status">
-                  <strong>Ask unavailable</strong>
-                  <p>{askDisabledReason}</p>
-                </div>
+              {showAskDisabledHint ? (
+                <p className="form-hint">{askDisabledReason}</p>
               ) : null}
             </div>
 
@@ -164,16 +223,28 @@ export function RightWorkspaceTabs({
                 <div
                   className={
                     qaAnswer.unsupported
-                      ? "status-card status-failed-card compact-status"
-                      : "status-card status-ready-card compact-status"
+                      ? "status-card status-failed-card compact-status answer-card"
+                      : "status-card status-ready-card compact-status answer-card"
                   }
                 >
-                  <strong>
-                    {qaAnswer.unsupported
-                      ? "Evidence insufficient"
-                      : "Grounded answer"}
-                  </strong>
-                  <p>{qaAnswer.answer}</p>
+                  <div className="answer-card-header">
+                    <div>
+                      <p className="section-kicker">Answer</p>
+                      <strong>
+                        {qaAnswer.unsupported
+                          ? "Evidence insufficient"
+                          : "Grounded answer"}
+                      </strong>
+                    </div>
+                    <span className="chip muted">
+                      {qaAnswer.unsupported ? "unsupported" : "citation-grounded"}
+                    </span>
+                  </div>
+                  <div className="answer-query">
+                    <span>Submitted query</span>
+                    <strong>{qaAnswer.query}</strong>
+                  </div>
+                  <p className="answer-body">{qaAnswer.answer}</p>
                   <div className="answer-meta">
                     <span>Mode: {qaAnswer.retrieval_mode}</span>
                     <span>Top K: {qaAnswer.top_k}</span>
@@ -218,14 +289,14 @@ export function RightWorkspaceTabs({
                   )}
                 </div>
 
-                <div className="preview-card">
-                  <div className="preview-card-header">
+                <details className="preview-card evidence-details">
+                  <summary className="evidence-summary">
                     <div>
                       <p className="section-kicker">Evidence chunks</p>
                       <h3>{qaAnswer.evidence_chunks.length} retrieved chunks</h3>
                     </div>
                     <span className="chip muted">secondary retrieval detail</span>
-                  </div>
+                  </summary>
 
                   {qaAnswer.evidence_chunks.length > 0 ? (
                     <div className="preview-list evidence-list">
@@ -259,15 +330,15 @@ export function RightWorkspaceTabs({
                       No evidence chunks were returned for this answer.
                     </div>
                   )}
-                </div>
+                </details>
               </div>
             ) : (
               <div className="empty-card ask-empty-card">
                 <strong>No QA answer yet</strong>
                 <p>
-                  Ask opens after parsing and embeddings are ready. Current
-                  stage supports protected upload, parsing, pages/chunks
-                  preview, and citation-grounded QA only.
+                  Ask becomes usable after parsing and AI search preparation are
+                  ready. Current stage supports protected upload, parsing,
+                  embeddings, pages/chunks preview, and citation-grounded QA only.
                 </p>
               </div>
             )}

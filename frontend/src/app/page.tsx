@@ -10,6 +10,7 @@ import { TokenGate } from "@/components/TokenGate";
 import {
   ApiClientError,
   askPaperQuestion,
+  enqueuePaperEmbeddings,
   getPaper,
   listPaperChunks,
   listPaperPages,
@@ -61,6 +62,7 @@ export default function HomePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedPaperIdRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const embeddingRequestIdRef = useRef(0);
   const qaRequestIdRef = useRef(0);
 
   const [isHydrated, setIsHydrated] = useState(false);
@@ -83,11 +85,13 @@ export default function HomePage() {
   const [qaQuestion, setQaQuestion] = useState("");
   const [qaRetrievalMode, setQaRetrievalMode] = useState<RetrievalMode>("hybrid");
   const [qaTopK, setQaTopK] = useState(5);
+  const [isStartingEmbeddings, setIsStartingEmbeddings] = useState(false);
   const [isAsking, setIsAsking] = useState(false);
   const [qaAnswer, setQaAnswer] = useState<QAAnswer | null>(null);
   const [qaErrorMessage, setQaErrorMessage] = useState<string | null>(null);
   const selectedPollingPaperId = selectedPaper?.id ?? null;
   const selectedPollingStatus = selectedPaper?.status ?? null;
+  const selectedPollingEmbeddingStatus = selectedPaper?.embedding_status ?? null;
 
   const setActivePaperId = useCallback((paperId: string | null) => {
     selectedPaperIdRef.current = paperId;
@@ -104,16 +108,29 @@ export default function HomePage() {
     qaRequestIdRef.current += 1;
   }, []);
 
+  const invalidateEmbeddingRequests = useCallback(() => {
+    embeddingRequestIdRef.current += 1;
+  }, []);
+
   const clearQaFeedback = useCallback(() => {
     setQaAnswer(null);
     setQaErrorMessage(null);
     setIsAsking(false);
   }, []);
 
+  const clearEmbeddingFeedback = useCallback(() => {
+    setIsStartingEmbeddings(false);
+  }, []);
+
   const cancelCurrentQaFeedback = useCallback(() => {
     invalidateQaRequests();
     clearQaFeedback();
   }, [clearQaFeedback, invalidateQaRequests]);
+
+  const cancelCurrentEmbeddingFeedback = useCallback(() => {
+    invalidateEmbeddingRequests();
+    clearEmbeddingFeedback();
+  }, [clearEmbeddingFeedback, invalidateEmbeddingRequests]);
 
   const syncPaperIntoLibrary = useCallback((paper: Paper) => {
     setPapers((currentPapers) => {
@@ -140,9 +157,9 @@ export default function HomePage() {
   }, [token]);
 
   useEffect(() => {
-    invalidateQaRequests();
-    clearQaFeedback();
-  }, [selectedPaperId, token, invalidateQaRequests, clearQaFeedback]);
+    cancelCurrentQaFeedback();
+    cancelCurrentEmbeddingFeedback();
+  }, [selectedPaperId, token, cancelCurrentEmbeddingFeedback, cancelCurrentQaFeedback]);
 
   const loadParsedContent = useCallback(
     async (paperId: string, activeToken: string) => {
@@ -275,7 +292,11 @@ export default function HomePage() {
     if (
       !token ||
       !selectedPollingPaperId ||
-      selectedPollingStatus !== "parsing"
+      !(
+        selectedPollingStatus === "parsing" ||
+        (selectedPollingStatus === "ready" &&
+          selectedPollingEmbeddingStatus === "embedding")
+      )
     ) {
       return;
     }
@@ -299,9 +320,9 @@ export default function HomePage() {
 
         setSelectedPaper(paper);
         syncPaperIntoLibrary(paper);
+        setErrorMessage(null);
 
-        if (paper.status === "ready") {
-          setErrorMessage(null);
+        if (paper.status === "ready" && selectedPollingStatus !== "ready") {
           await loadParsedContent(paper.id, token);
         }
       } catch (error) {
@@ -330,6 +351,7 @@ export default function HomePage() {
     };
   }, [
     loadParsedContent,
+    selectedPollingEmbeddingStatus,
     selectedPollingPaperId,
     selectedPollingStatus,
     syncPaperIntoLibrary,
@@ -424,6 +446,74 @@ export default function HomePage() {
     await loadPapers(token, selectedPaperId || undefined, { refresh: true });
   }
 
+  async function handleGenerateEmbeddings() {
+    if (!token || !selectedPaper || selectedPaper.status !== "ready") {
+      return;
+    }
+
+    if (
+      selectedPaper.embedding_status === "embedding" ||
+      isStartingEmbeddings
+    ) {
+      return;
+    }
+
+    if (
+      selectedPaper.embedding_status !== "not_started" &&
+      selectedPaper.embedding_status !== "failed"
+    ) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+    const requestId = embeddingRequestIdRef.current + 1;
+    embeddingRequestIdRef.current = requestId;
+
+    cancelCurrentQaFeedback();
+    setIsStartingEmbeddings(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const updatedPaper = await enqueuePaperEmbeddings(activeToken, paperId);
+
+      if (
+        requestId !== embeddingRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setSelectedPaper(updatedPaper);
+      syncPaperIntoLibrary(updatedPaper);
+      setSuccessMessage(
+        `Preparing AI search for ${updatedPaper.original_filename}. Ask opens when embeddings are ready.`,
+      );
+    } catch (error) {
+      if (
+        requestId !== embeddingRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setErrorMessage(
+        getUserErrorMessage(error, "Failed to prepare AI search for this paper."),
+      );
+    } finally {
+      if (
+        requestId === embeddingRequestIdRef.current &&
+        selectedPaperIdRef.current === paperId &&
+        tokenRef.current === activeToken
+      ) {
+        setIsStartingEmbeddings(false);
+      }
+    }
+  }
+
   function handleQaQuestionChange(nextQuestion: string) {
     cancelCurrentQaFeedback();
     setQaQuestion(nextQuestion);
@@ -444,13 +534,13 @@ export default function HomePage() {
 
   function getAskDisabledReason(): string | null {
     if (!token) {
-      return "Enter the private beta access token to use grounded QA.";
+      return "Enter the private beta token to use Ask.";
     }
     if (!selectedPaper) {
-      return "Select a paper to ask citation-grounded questions.";
+      return "Select a paper to start citation-grounded Ask.";
     }
     if (selectedPaper.status === "parsing") {
-      return "This paper is still parsing. Ask opens after parsing finishes.";
+      return "This PDF is still being parsed. Ask opens after parsing finishes.";
     }
     if (selectedPaper.status === "failed") {
       return (
@@ -461,22 +551,118 @@ export default function HomePage() {
     if (selectedPaper.status !== "ready") {
       return "This paper is not ready for grounded QA yet.";
     }
-    if (selectedPaper.embedding_status === "embedding") {
-      return "Embeddings are still running. Wait until embedding_status is ready before asking.";
+    if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
+      return "AI search is being prepared. Ask opens when embeddings finish.";
     }
     if (selectedPaper.embedding_status === "failed") {
       return (
         selectedPaper.embedding_error_message ||
-        "Embeddings failed for this paper. Stage 3D Ask requires a parsed and embedded paper."
+        "AI search preparation failed. Retry embeddings before asking this paper."
       );
     }
     if (selectedPaper.embedding_status !== "ready") {
-      return "Stage 3D Ask currently requires embeddings to be ready for a consistent QA workflow across retrieval modes.";
+      return "Generate embeddings to prepare AI search before asking this paper.";
     }
     if (!qaQuestion.trim()) {
       return "Enter a question to ask the selected paper.";
     }
     return null;
+  }
+
+  function getAskReadinessState(): {
+    title: string;
+    message: string;
+    tone: "default" | "progress" | "ready" | "error";
+    canGenerateEmbeddings: boolean;
+  } {
+    if (!token) {
+      return {
+        title: "Private beta access required",
+        message:
+          "Enter the private beta token to unlock paper upload, AI search preparation, and Ask.",
+        tone: "default",
+        canGenerateEmbeddings: false,
+      };
+    }
+
+    if (!selectedPaper) {
+      return {
+        title: "Select a paper",
+        message:
+          "Choose a paper from the library to inspect parsing status, prepare AI search, and ask grounded questions.",
+        tone: "default",
+        canGenerateEmbeddings: false,
+      };
+    }
+
+    if (selectedPaper.status === "parsing") {
+      return {
+        title: "Parsing PDF...",
+        message:
+          "PaperPilot is still extracting pages and chunks. Ask opens after parsing finishes.",
+        tone: "progress",
+        canGenerateEmbeddings: false,
+      };
+    }
+
+    if (selectedPaper.status === "failed") {
+      return {
+        title: "Parsing failed",
+        message:
+          selectedPaper.error_message ||
+          "This paper could not be parsed, so Ask cannot start yet.",
+        tone: "error",
+        canGenerateEmbeddings: false,
+      };
+    }
+
+    if (selectedPaper.status !== "ready") {
+      return {
+        title: "Paper not ready",
+        message: "This paper is not ready for AI search and grounded QA yet.",
+        tone: "default",
+        canGenerateEmbeddings: false,
+      };
+    }
+
+    if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
+      return {
+        title: "Preparing AI search...",
+        message:
+          "Embeddings are being generated for this paper. Ask opens as soon as AI search is ready.",
+        tone: "progress",
+        canGenerateEmbeddings: false,
+      };
+    }
+
+    if (selectedPaper.embedding_status === "ready") {
+      return {
+        title: "AI search ready",
+        message:
+          "This paper is parsed and embedded. Ask can now return grounded answers, citations, and evidence.",
+        tone: "ready",
+        canGenerateEmbeddings: false,
+      };
+    }
+
+    if (selectedPaper.embedding_status === "failed") {
+      return {
+        title: "Embedding failed. Retry.",
+        message:
+          selectedPaper.embedding_error_message ||
+          "AI search could not be prepared for this paper. Retry embeddings to enable Ask.",
+        tone: "error",
+        canGenerateEmbeddings: true,
+      };
+    }
+
+    return {
+      title: "Parsed. AI search is not ready yet.",
+      message:
+        "Pages and chunks are available. Generate embeddings to prepare AI search before asking questions.",
+      tone: "default",
+      canGenerateEmbeddings: true,
+    };
   }
 
   async function handleAskQuestion() {
@@ -614,9 +800,12 @@ export default function HomePage() {
           qaAnswer={qaAnswer}
           qaErrorMessage={qaErrorMessage}
           askDisabledReason={getAskDisabledReason()}
+          askReadiness={getAskReadinessState()}
+          isStartingEmbeddings={isStartingEmbeddings}
           onQuestionChange={handleQaQuestionChange}
           onRetrievalModeChange={handleQaRetrievalModeChange}
           onTopKChange={handleQaTopKChange}
+          onGenerateEmbeddings={() => void handleGenerateEmbeddings()}
           onSubmitQuestion={() => void handleAskQuestion()}
         />
       }

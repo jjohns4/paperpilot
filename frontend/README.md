@@ -1,16 +1,18 @@
-# Frontend Stage 3D
+# Frontend Stage 3E
 
-This directory now contains the parsing-aware and QA-aware frontend workspace for PaperPilot:
+This directory now contains the parsing-aware, embedding-aware, and QA-aware frontend workspace for PaperPilot:
 
 - a private beta access token gate
 - a real paper upload flow against the backend
 - a real paper library loaded from `/api/papers`
 - selected-paper parsing status polling
+- selected-paper embedding status polling
 - pages and chunks preview from protected parsing APIs
+- a real UI trigger for `POST /api/papers/{paper_id}/embeddings`
 - a real Ask tab calling `/api/papers/{paper_id}/qa/ask`
 - a componentized workspace-first layout with center PDF placeholder and right-side reading tabs
 
-Stage 3D keeps the existing protected upload, parsing status, pages preview, and chunks preview behavior, and adds citation-grounded QA in the Ask tab. It still does not implement Paper Map, notes, export, PDF rendering, or streaming.
+Stage 3E keeps the existing protected upload, parsing status, pages preview, chunks preview, and grounded QA behavior, and adds a real frontend path for preparing embeddings from the UI. It still does not implement Paper Map, notes, export, PDF rendering, streaming, or Agent workflow.
 
 ## Local Setup
 
@@ -26,7 +28,7 @@ npm install
 Backend must already be running for the app to work correctly.
 The backend worker must also be running for parsing to complete successfully.
 Pages and chunks preview only appear after the worker finishes parsing the selected paper.
-Grounded QA also requires the selected paper to be parsed and embedded.
+Grounded QA also requires the selected paper to be parsed and embedded. Stage 3E lets the user trigger embeddings from the Ask workflow instead of using curl.
 
 Frontend API base URL is configured through `NEXT_PUBLIC_API_BASE_URL`.
 For local development the default is:
@@ -42,10 +44,10 @@ cd frontend
 npm run dev
 ```
 
-Stage 2C also requires entering the private beta access token in the browser.
+Stage 3E also requires entering the private beta access token in the browser.
 The token is stored in localStorage for beta convenience; this is not full authentication.
 
-## Stage 3D local smoke
+## Stage 3E local smoke
 
 Run the backend, Redis, Postgres, and the RQ worker first, then run the frontend:
 
@@ -61,9 +63,10 @@ In the browser:
 3. Confirm the uploaded paper shows `parsing`.
 4. Wait for the selected paper to reach `ready`.
 5. Confirm page previews and chunk previews appear in the center panel.
-6. Wait for embeddings to become ready for the selected paper.
-7. Open the `Ask` tab.
-8. Submit a question and confirm the response shows answer text, citations, and evidence chunks from the backend.
+6. Open the `Ask` tab and confirm it explains that AI search is not ready yet.
+7. Click `Generate embeddings`.
+8. Confirm the selected paper moves into an AI preparation state and eventually reaches `AI ready`.
+9. Submit a question and confirm the response shows answer text, citations, and evidence chunks from the backend.
 
 ## Governing Docs
 
