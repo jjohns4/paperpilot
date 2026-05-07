@@ -114,6 +114,7 @@ class OpenAIQAProvider:
         api_key: SecretStr | str | None,
         model_name: str,
         temperature: float,
+        reasoning_effort: str,
     ) -> None:
         if isinstance(api_key, SecretStr):
             resolved_api_key = api_key.get_secret_value().strip()
@@ -134,6 +135,7 @@ class OpenAIQAProvider:
 
         self.model_name = model_name
         self.temperature = temperature
+        self.reasoning_effort = reasoning_effort
         self._client = OpenAI(api_key=resolved_api_key)
 
     def generate_answer(
@@ -160,6 +162,7 @@ class OpenAIQAProvider:
             response = self._client.responses.create(
                 model=self.model_name,
                 temperature=self.temperature,
+                reasoning={"effort": self.reasoning_effort},
                 input=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
@@ -169,10 +172,27 @@ class OpenAIQAProvider:
                         "type": "json_schema",
                         "name": "paperpilot_grounded_answer",
                         "schema": schema,
+                        "strict": True,
                     }
                 },
             )
         except Exception as exc:
+            lowered = str(exc).lower()
+            if any(
+                marker in lowered
+                for marker in (
+                    "model",
+                    "not found",
+                    "does not exist",
+                    "access",
+                    "permission",
+                    "unsupported",
+                )
+            ):
+                raise QAProviderConfigurationError(
+                    f"QA model '{self.model_name}' is unavailable or not permitted. "
+                    "Confirm QA_MODEL and OpenAI model access.",
+                ) from exc
             raise QAProviderError(f"QA provider call failed: {exc}") from exc
 
         try:
@@ -208,8 +228,9 @@ def get_qa_provider(settings: Settings) -> QAProvider:
     if provider_name == "openai":
         return OpenAIQAProvider(
             api_key=settings.openai_api_key,
-            model_name=settings.qa_answer_model,
+            model_name=settings.qa_model,
             temperature=settings.qa_temperature,
+            reasoning_effort=settings.qa_reasoning_effort,
         )
     raise QAProviderConfigurationError(
         f"Unsupported QA_PROVIDER value: {settings.qa_provider}",

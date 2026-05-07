@@ -8,6 +8,7 @@ from sqlalchemy import engine_from_config, pool
 from app.core.config import get_settings
 from app.models.base import Base
 from app.models.paper_chunk import PaperChunk  # noqa: F401
+from app.models.paper_map import PaperMap  # noqa: F401
 from app.models.paper import Paper  # noqa: F401
 from app.models.paper_page import PaperPage  # noqa: F401
 

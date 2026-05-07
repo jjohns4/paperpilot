@@ -21,7 +21,9 @@ from app.schemas.paper import (
     RetrievalRequest,
     RetrievalResponse,
 )
+from app.schemas.paper_map import PaperMapResponse
 from app.services.embedding_service import EmbeddingService, EmbeddingServiceError
+from app.services.paper_map_service import PaperMapService, PaperMapServiceError
 from app.services.paper_service import PaperService, PaperUploadValidationError
 from app.services.qa_service import QAService, QAServiceError
 from app.services.retrieval_service import RetrievalService, RetrievalServiceError
@@ -56,6 +58,10 @@ def _paper_page_response(page: object) -> PaperPageResponse:
 
 def _paper_chunk_response(chunk: object) -> PaperChunkResponse:
     return PaperChunkResponse.model_validate(chunk)
+
+
+def _paper_map_response(paper_map: object) -> PaperMapResponse:
+    return PaperMapResponse.model_validate(paper_map)
 
 
 @router.post(
@@ -179,6 +185,53 @@ def list_paper_chunks(
         raise _paper_not_found_error(paper_id)
     chunks = service.list_chunks(paper_id)
     return PaperChunksResponse(chunks=[_paper_chunk_response(chunk) for chunk in chunks])
+
+
+@router.get("/{paper_id}/paper-map", response_model=PaperMapResponse)
+def get_paper_map(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> PaperMapResponse:
+    service = PaperMapService(session, settings)
+    try:
+        paper_map = service.get_paper_map(paper_id)
+    except PaperMapServiceError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            },
+        ) from exc
+    return _paper_map_response(paper_map)
+
+
+@router.post(
+    "/{paper_id}/paper-map/generate",
+    response_model=PaperMapResponse,
+)
+def generate_paper_map(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> PaperMapResponse:
+    service = PaperMapService(session, settings)
+    try:
+        paper_map = service.generate(paper_id)
+    except PaperMapServiceError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            },
+        ) from exc
+    return _paper_map_response(paper_map)
 
 
 @router.post("/{paper_id}/retrieval/search", response_model=RetrievalResponse)

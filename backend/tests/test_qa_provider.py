@@ -1,5 +1,8 @@
 """Unit tests for grounded QA providers."""
 
+import sys
+from types import ModuleType, SimpleNamespace
+
 from pydantic import SecretStr
 
 from app.providers.qa_provider import (
@@ -37,8 +40,9 @@ def test_openai_qa_provider_requires_api_key() -> None:
     try:
         OpenAIQAProvider(
             api_key=SecretStr(""),
-            model_name="gpt-5.5",
+            model_name="gpt-5.4-mini",
             temperature=0.0,
+            reasoning_effort="low",
         )
     except QAProviderConfigurationError as exc:
         assert "OPENAI_API_KEY" in str(exc)
@@ -65,3 +69,49 @@ def test_mock_qa_provider_returns_unsupported_without_matching_evidence() -> Non
     assert result.unsupported is True
     assert result.answer == UNSUPPORTED_ANSWER_TEXT
     assert result.cited_citation_ids == []
+
+
+def test_openai_qa_provider_uses_strict_structured_output(monkeypatch) -> None:
+    captured_calls: list[dict] = []
+
+    class FakeResponses:
+        def create(self, **kwargs):
+            captured_calls.append(kwargs)
+            return SimpleNamespace(
+                output_text='{"answer":"Grounded answer [1]","unsupported":false,"citations":["[1]"]}'
+            )
+
+    class FakeOpenAI:
+        def __init__(self, *, api_key: str) -> None:
+            self.api_key = api_key
+            self.responses = FakeResponses()
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = OpenAIQAProvider(
+        api_key=SecretStr("test-key"),
+        model_name="gpt-5.4-mini",
+        temperature=0.0,
+        reasoning_effort="low",
+    )
+
+    result = provider.generate_answer(
+        "What method is used?",
+        [
+            QAEvidenceBlock(
+                citation_id="[1]",
+                chunk_id="chunk-1",
+                chunk_index=0,
+                page_start=1,
+                page_end=1,
+                section="Method",
+                text="The method uses grounded retrieval.",
+            )
+        ],
+    )
+
+    assert result.cited_citation_ids == ["[1]"]
+    assert captured_calls
+    assert captured_calls[0]["text"]["format"]["strict"] is True

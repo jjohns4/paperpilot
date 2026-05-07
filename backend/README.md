@@ -1,6 +1,6 @@
-# Backend Grounded QA Foundation
+# Backend Paper Map Foundation
 
-This directory now contains the protected backend upload, parsing, embedding, retrieval, and grounded QA foundation:
+This directory now contains the protected backend upload, parsing, embedding, retrieval, grounded QA, and bounded Paper Map foundation:
 
 - backend package metadata
 - environment-backed settings
@@ -12,8 +12,9 @@ This directory now contains the protected backend upload, parsing, embedding, re
 - embedding provider abstraction and pgvector persistence
 - hybrid retrieval over embedded paper chunks
 - citation-grounded QA over retrieved chunks
+- bounded Paper Map generation with fixed retrieval tasks, citation filtering, and persistence
 
-Stage 3C generates citation-grounded answers from retrieved chunks. It is not a full Agent, not Paper Map, not notes/export, and not final evaluation.
+Stage 4A adds the backend foundation for Paper Map generation. It is a bounded reading-agent workflow with fixed retrieval steps and citation constraints, not a free-form autonomous agent. It still does not implement frontend Paper Map rendering, notes, export, or real evaluation.
 
 ## Local Setup
 
@@ -123,13 +124,40 @@ curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/qa/ask \
   -d '{"query":"What method is used?","top_k":5,"retrieval_mode":"hybrid"}'
 ```
 
+Generate a bounded Paper Map after retrieval is ready:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/paper-map/generate \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
+```
+
+Fetch a stored Paper Map:
+
+```bash
+curl http://127.0.0.1:8000/api/papers/<paper_id>/paper-map \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
+```
+
 Local mock embedding flow:
 
 ```bash
 cp .env.example .env
 # keep EMBEDDING_PROVIDER=mock for local no-key runs
 # keep EMBEDDING_DIMENSION=1536 because the Stage 3A pgvector schema is locked to vector(1536)
+# keep QA_PROVIDER=mock and PAPER_MAP_PROVIDER=mock in tests and offline development
 ```
+
+Real OpenAI model policy:
+
+- `EMBEDDING_PROVIDER=openai` uses `OPENAI_EMBEDDING_MODEL=text-embedding-3-small`.
+- PaperPilot uses a cost-aware GPT-5.x mini-class policy for real QA and Paper Map synthesis.
+- The current repo default is `gpt-5.4-mini`.
+- `QA_PROVIDER=openai` uses the OpenAI Responses API with `QA_MODEL=gpt-5.4-mini`, `QA_TEMPERATURE=0.0`, and `QA_REASONING_EFFORT=low`.
+- `PAPER_MAP_PROVIDER=openai` uses the OpenAI Responses API with `PAPER_MAP_MODEL=gpt-5.4-mini`, `PAPER_MAP_TEMPERATURE=0.0`, and `PAPER_MAP_REASONING_EFFORT=medium`.
+- Human smoke must verify live model availability before real OpenAI runs.
+- If `gpt-5.4-mini` is unavailable on the account, set `QA_MODEL` and `PAPER_MAP_MODEL` in `.env` to another available GPT-5.x mini-class model id.
+- Providers do not silently fall back to `gpt-5.5`; if a model is unavailable or the API key is missing, the backend raises a clear configuration error.
+- Live model availability is validated by human smoke, not by offline tests.
 
 CORS note:
 
@@ -159,6 +187,24 @@ Manual Stage 3C local mock QA flow:
 4. Wait for `paper.embedding_status=ready`.
 5. Optionally call `POST /api/papers/{paper_id}/retrieval/search`.
 6. Call `POST /api/papers/{paper_id}/qa/ask`.
+
+Manual Stage 4A bounded Paper Map flow:
+
+1. Upload a PDF.
+2. Wait for `paper.status=ready`.
+3. Enqueue embeddings.
+4. Wait for `paper.embedding_status=ready` when `PAPER_MAP_RETRIEVAL_MODE` is `hybrid` or `vector`.
+5. Call `POST /api/papers/{paper_id}/paper-map/generate`.
+6. Call `GET /api/papers/{paper_id}/paper-map` to retrieve the stored result.
+
+Paper Map notes:
+
+- Paper Map uses a fixed retrieval plan over overview, problem, contributions, method, experiments, limitations, and reading-path evidence.
+- Paper Map is a bounded reading-agent workflow, not a free autonomous agent.
+- The default local provider is `PAPER_MAP_PROVIDER=mock`.
+- `PAPER_MAP_PROVIDER=openai` is supported through provider abstraction but is not used in tests.
+- Stage 4A is backend-only. No Paper Map frontend is included until Stage 4B.
+- Stage 4A does not claim real evaluation metrics.
 
 Manual Stage 3B-Eval-lite flow:
 

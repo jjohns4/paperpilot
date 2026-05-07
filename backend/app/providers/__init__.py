@@ -18,6 +18,19 @@ from app.providers.qa_provider import (
     OpenAIQAProvider,
     get_qa_provider,
 )
+from app.providers.paper_map_provider import (
+    MockPaperMapProvider,
+    OpenAIPaperMapProvider,
+    PaperMapEvidenceBlock,
+    PaperMapProvider,
+    PaperMapProviderConfigurationError,
+    PaperMapProviderError,
+    PaperMapProviderResult,
+    PaperMapProviderSection,
+    PaperMapProviderSectionItem,
+    PaperMapTraceInput,
+    get_paper_map_provider,
+)
 
 __all__ = [
     "EmbeddingProvider",
@@ -34,4 +47,15 @@ __all__ = [
     "MockQAProvider",
     "OpenAIQAProvider",
     "get_qa_provider",
+    "MockPaperMapProvider",
+    "OpenAIPaperMapProvider",
+    "PaperMapEvidenceBlock",
+    "PaperMapProvider",
+    "PaperMapProviderConfigurationError",
+    "PaperMapProviderError",
+    "PaperMapProviderResult",
+    "PaperMapProviderSection",
+    "PaperMapProviderSectionItem",
+    "PaperMapTraceInput",
+    "get_paper_map_provider",
 ]

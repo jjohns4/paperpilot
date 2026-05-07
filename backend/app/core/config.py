@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
@@ -44,10 +44,22 @@ class Settings(BaseSettings):
     qa_provider: str = "mock"
     qa_max_context_chunks: int = 5
     qa_max_context_chars: int = 8000
-    qa_answer_model: str = "gpt-5.5"
+    qa_model: str = Field(
+        default="gpt-5.4-mini",
+        validation_alias=AliasChoices("QA_MODEL", "QA_ANSWER_MODEL"),
+    )
     qa_temperature: float = 0.0
+    qa_reasoning_effort: str = "low"
+    paper_map_provider: str = "mock"
+    paper_map_model: str = "gpt-5.4-mini"
+    paper_map_retrieval_mode: str = "hybrid"
+    paper_map_top_k_per_query: int = 3
+    paper_map_max_evidence_chunks: int = 12
+    paper_map_max_context_chars: int = 12000
+    paper_map_temperature: float = 0.0
+    paper_map_reasoning_effort: str = "medium"
     openai_api_key: SecretStr | None = None
-    openai_default_model: str = "gpt-5.5"
+    openai_default_model: str = "gpt-5.4-mini"
     openai_embedding_model: str = "text-embedding-3-small"
 
     @field_validator("cors_allowed_origins", mode="before")
@@ -76,6 +88,9 @@ class Settings(BaseSettings):
         "retrieval_candidate_multiplier",
         "qa_max_context_chunks",
         "qa_max_context_chars",
+        "paper_map_top_k_per_query",
+        "paper_map_max_evidence_chunks",
+        "paper_map_max_context_chars",
     )
     @classmethod
     def validate_positive_retrieval_ints(cls, value: int) -> int:
@@ -104,6 +119,40 @@ class Settings(BaseSettings):
             raise ValueError("QA_PROVIDER must be 'mock' or 'openai'.")
         return normalized
 
+    @field_validator("paper_map_provider")
+    @classmethod
+    def validate_paper_map_provider(cls, value: str) -> str:
+        """Require a supported Paper Map provider."""
+
+        normalized = value.strip().lower()
+        if normalized not in {"mock", "openai"}:
+            raise ValueError("PAPER_MAP_PROVIDER must be 'mock' or 'openai'.")
+        return normalized
+
+    @field_validator("paper_map_retrieval_mode")
+    @classmethod
+    def validate_paper_map_retrieval_mode(cls, value: str) -> str:
+        """Require a supported retrieval mode for bounded Paper Map generation."""
+
+        normalized = value.strip().lower()
+        if normalized not in {"hybrid", "vector", "lexical"}:
+            raise ValueError(
+                "PAPER_MAP_RETRIEVAL_MODE must be 'hybrid', 'vector', or 'lexical'.",
+            )
+        return normalized
+
+    @field_validator("qa_reasoning_effort", "paper_map_reasoning_effort")
+    @classmethod
+    def validate_reasoning_effort(cls, value: str) -> str:
+        """Require a project-approved reasoning effort value."""
+
+        normalized = value.strip().lower()
+        if normalized not in {"low", "medium", "high"}:
+            raise ValueError(
+                "Project-allowed reasoning effort values are 'low', 'medium', or 'high'.",
+            )
+        return normalized
+
     @field_validator("qa_temperature")
     @classmethod
     def validate_qa_temperature(cls, value: float) -> float:
@@ -111,6 +160,15 @@ class Settings(BaseSettings):
 
         if not 0.0 <= value <= 1.0:
             raise ValueError("QA_TEMPERATURE must be between 0 and 1.")
+        return value
+
+    @field_validator("paper_map_temperature")
+    @classmethod
+    def validate_paper_map_temperature(cls, value: float) -> float:
+        """Require a bounded Paper Map temperature."""
+
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("PAPER_MAP_TEMPERATURE must be between 0 and 1.")
         return value
 
     @model_validator(mode="after")

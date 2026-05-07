@@ -16,6 +16,13 @@ from app.schemas.paper import (
     RetrievalRequest,
     RetrievalResponse,
 )
+from app.schemas.paper_map import (
+    PaperMapCitation,
+    PaperMapResponse,
+    PaperMapRetrievalTraceItem,
+    PaperMapSection,
+    PaperMapSectionItem,
+)
 
 __all__ = [
     "PaperChunkResponse",
@@ -32,4 +39,9 @@ __all__ = [
     "RetrievedChunk",
     "RetrievalRequest",
     "RetrievalResponse",
+    "PaperMapCitation",
+    "PaperMapResponse",
+    "PaperMapRetrievalTraceItem",
+    "PaperMapSection",
+    "PaperMapSectionItem",
 ]
