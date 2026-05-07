@@ -1,15 +1,15 @@
-# Frontend Stage 2B
+# Frontend Stage 2C
 
-This directory now contains the first real parsing-aware frontend slice for PaperPilot:
+This directory now contains the parsing-aware frontend workspace for PaperPilot:
 
 - a private beta access token gate
 - a real paper upload flow against the backend
 - a real paper library loaded from `/api/papers`
 - selected-paper parsing status polling
 - pages and chunks preview from protected parsing APIs
-- a workspace-first layout with center PDF placeholder and right-side reading tabs
+- a componentized workspace-first layout with center PDF placeholder and right-side reading tabs
 
-This is Stage 2B, not Complete Beta. It supports protected upload, parsing status, pages preview, and chunks preview only. It does not yet implement PDF rendering, retrieval, grounded QA, Paper Map generation, notes persistence, or export.
+Stage 2C is a UI structure and usability cleanup pass, not a new backend or RAG feature stage. It keeps the existing protected upload, parsing status, pages preview, and chunks preview behavior. It does not yet implement PDF rendering, retrieval, grounded QA, Paper Map generation, notes persistence, or export.
 
 ## Local Setup
 
@@ -40,10 +40,10 @@ cd frontend
 npm run dev
 ```
 
-Stage 2B also requires entering the private beta access token in the browser.
+Stage 2C also requires entering the private beta access token in the browser.
 The token is stored in localStorage for beta convenience; this is not full authentication.
 
-## Stage 2B local smoke
+## Stage 2C local smoke
 
 Run the backend, Redis, Postgres, and the RQ worker first, then run the frontend:
 
