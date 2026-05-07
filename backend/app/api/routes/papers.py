@@ -16,9 +16,12 @@ from app.schemas.paper import (
     PaperPagesResponse,
     PaperResponse,
     PaperUploadResponse,
+    RetrievalRequest,
+    RetrievalResponse,
 )
 from app.services.embedding_service import EmbeddingService, EmbeddingServiceError
 from app.services.paper_service import PaperService, PaperUploadValidationError
+from app.services.retrieval_service import RetrievalService, RetrievalServiceError
 from app.workers.queue import enqueue_embed_paper
 
 router = APIRouter(
@@ -173,3 +176,25 @@ def list_paper_chunks(
         raise _paper_not_found_error(paper_id)
     chunks = service.list_chunks(paper_id)
     return PaperChunksResponse(chunks=[_paper_chunk_response(chunk) for chunk in chunks])
+
+
+@router.post("/{paper_id}/retrieval/search", response_model=RetrievalResponse)
+def search_paper_retrieval(
+    paper_id: UUID,
+    request: RetrievalRequest,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> RetrievalResponse:
+    service = RetrievalService(session, settings)
+    try:
+        return service.search(paper_id, request)
+    except RetrievalServiceError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            },
+        ) from exc

@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PaperStatus(StrEnum):
@@ -91,3 +92,38 @@ class PaperChunksResponse(BaseModel):
     """List response for parsed paper chunks."""
 
     chunks: list[PaperChunkResponse]
+
+
+class RetrievalRequest(BaseModel):
+    """Request payload for paper chunk retrieval."""
+
+    query: str
+    top_k: int | None = Field(default=None, ge=1)
+    mode: Literal["hybrid", "vector", "lexical"] = "hybrid"
+
+
+class RetrievedChunk(BaseModel):
+    """Ranked evidence chunk returned by retrieval."""
+
+    chunk_id: UUID
+    paper_id: UUID
+    chunk_index: int
+    page_start: int
+    page_end: int
+    section: str | None
+    text: str
+    char_count: int
+    vector_score: float | None
+    lexical_score: float | None
+    final_score: float
+    rank: int
+
+
+class RetrievalResponse(BaseModel):
+    """Retrieval response containing ranked evidence chunks."""
+
+    paper_id: UUID
+    query: str
+    mode: Literal["hybrid", "vector", "lexical"]
+    top_k: int
+    chunks: list[RetrievedChunk]

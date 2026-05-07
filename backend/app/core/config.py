@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     embedding_dimension: int = 1536
     embedding_batch_size: int = 32
     auto_embed_after_parse: bool = False
+    retrieval_default_top_k: int = 5
+    retrieval_max_top_k: int = 10
+    retrieval_candidate_multiplier: int = 4
+    retrieval_vector_weight: float = 0.65
+    retrieval_lexical_weight: float = 0.35
     openai_api_key: SecretStr | None = None
     openai_default_model: str = "gpt-5.5"
     openai_embedding_model: str = "text-embedding-3-small"
@@ -59,6 +64,44 @@ class Settings(BaseSettings):
                 "Stage 3A database schema uses pgvector vector(1536); changing dimensions requires a migration/model update.",
             )
         return value
+
+    @field_validator(
+        "retrieval_default_top_k",
+        "retrieval_max_top_k",
+        "retrieval_candidate_multiplier",
+    )
+    @classmethod
+    def validate_positive_retrieval_ints(cls, value: int) -> int:
+        """Require positive retrieval sizing values."""
+
+        if value <= 0:
+            raise ValueError("Retrieval sizing settings must be positive.")
+        return value
+
+    @field_validator("retrieval_vector_weight", "retrieval_lexical_weight")
+    @classmethod
+    def validate_non_negative_retrieval_weights(cls, value: float) -> float:
+        """Require non-negative retrieval weights."""
+
+        if value < 0:
+            raise ValueError("Retrieval weights must be non-negative.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_retrieval_settings(self) -> "Settings":
+        """Validate retrieval settings that depend on multiple fields."""
+
+        if self.retrieval_default_top_k > self.retrieval_max_top_k:
+            raise ValueError(
+                "RETRIEVAL_DEFAULT_TOP_K must be less than or equal to RETRIEVAL_MAX_TOP_K.",
+            )
+
+        if (self.retrieval_vector_weight + self.retrieval_lexical_weight) <= 0:
+            raise ValueError(
+                "RETRIEVAL_VECTOR_WEIGHT and RETRIEVAL_LEXICAL_WEIGHT must sum to more than 0.",
+            )
+
+        return self
 
 
 @lru_cache

@@ -9,6 +9,9 @@ from app.schemas.paper import (
     PaperResponse,
     PaperStatus,
     PaperUploadResponse,
+    RetrievedChunk,
+    RetrievalRequest,
+    RetrievalResponse,
 )
 
 __all__ = [
@@ -20,4 +23,7 @@ __all__ = [
     "PaperResponse",
     "PaperStatus",
     "PaperUploadResponse",
+    "RetrievedChunk",
+    "RetrievalRequest",
+    "RetrievalResponse",
 ]

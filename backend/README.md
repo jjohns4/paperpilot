@@ -1,6 +1,6 @@
-# Backend Embedding Foundation
+# Backend Retrieval Foundation
 
-This directory now contains the protected backend upload, parsing, and embedding foundation:
+This directory now contains the protected backend upload, parsing, embedding, and retrieval foundation:
 
 - backend package metadata
 - environment-backed settings
@@ -10,8 +10,9 @@ This directory now contains the protected backend upload, parsing, and embedding
 - Alembic migrations for parsed paper storage
 - Redis/RQ background parsing integration
 - embedding provider abstraction and pgvector persistence
+- hybrid retrieval over embedded paper chunks
 
-Stage 3A persists embeddings only. It does not implement retrieval, QA, Paper Map, Agent, notes, or export.
+Stage 3B returns evidence chunks only. It does not implement LLM QA, citation answer generation, Paper Map, Agent, notes, or export.
 
 ## Local Setup
 
@@ -103,6 +104,15 @@ curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/embeddings \
   -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
 ```
 
+Search retrieval evidence after embeddings are ready:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/retrieval/search \
+  -H "Content-Type: application/json" \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token" \
+  -d '{"query":"What method is used?","top_k":5,"mode":"hybrid"}'
+```
+
 Local mock embedding flow:
 
 ```bash
@@ -122,6 +132,14 @@ Run lightweight parsing metrics on local sample PDFs:
 mkdir -p ../eval/sample_papers
 python scripts/eval_parsing.py --input-dir ../eval/sample_papers --output ../eval/results/parsing_metrics.json
 ```
+
+Manual Stage 3B flow:
+
+1. Upload a PDF.
+2. Wait for `paper.status=ready`.
+3. `POST /api/papers/{paper_id}/embeddings`.
+4. Wait for `paper.embedding_status=ready`.
+5. `POST /api/papers/{paper_id}/retrieval/search`.
 
 ## Governing Docs
 

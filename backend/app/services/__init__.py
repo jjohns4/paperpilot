@@ -9,6 +9,7 @@ from app.services.paper_service import (
     validate_pdf_upload_metadata,
     validate_upload_size,
 )
+from app.services.retrieval_service import RetrievalService, RetrievalServiceError
 
 __all__ = [
     "EmbeddingService",
@@ -19,4 +20,6 @@ __all__ = [
     "validate_non_empty_upload",
     "validate_pdf_upload_metadata",
     "validate_upload_size",
+    "RetrievalService",
+    "RetrievalServiceError",
 ]
