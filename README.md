@@ -14,6 +14,8 @@ Stage -1 / Stage 0 planning and repository foundation.
 
 For the current audited repository state, remaining Complete Beta gaps, and fixed next-stage order, see `docs/12_STAGE_GATE_REVIEW.md`.
 
+For the frontend workspace hierarchy and product-facing UI plan, see `docs/13_UI_WORKSPACE_BLUEPRINT.md`.
+
 No business code should be implemented before the project constitution, scope boundary, workflow rules, and Codex skills are in place.
 
 ## Product Boundary
