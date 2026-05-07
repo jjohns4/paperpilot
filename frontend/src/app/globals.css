@@ -38,7 +38,9 @@ body {
 }
 
 button,
-input {
+input,
+textarea,
+select {
   font: inherit;
 }
 
@@ -137,6 +139,21 @@ button {
   border-radius: 18px;
   background: rgba(255, 255, 255, 0.72);
   color: var(--ink);
+}
+
+.field textarea,
+.field select {
+  width: 100%;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--ink);
+}
+
+.field textarea {
+  min-height: 132px;
+  resize: vertical;
 }
 
 .primary-action,
@@ -496,6 +513,11 @@ button {
   border-color: rgba(145, 60, 51, 0.28);
 }
 
+.status-ready-card {
+  background: rgba(63, 106, 73, 0.12);
+  border-color: rgba(63, 106, 73, 0.28);
+}
+
 .paper-summary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -635,6 +657,44 @@ button {
   display: grid;
   gap: 14px;
   margin-top: 14px;
+}
+
+.ask-tab-card {
+  display: grid;
+  gap: 16px;
+}
+
+.ask-signals,
+.ask-controls,
+.answer-meta {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ask-form,
+.ask-results {
+  display: grid;
+  gap: 14px;
+}
+
+.ask-controls .field {
+  flex: 1 1 180px;
+}
+
+.compact-status {
+  padding: 16px;
+}
+
+.answer-meta {
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.citation-list,
+.evidence-list {
+  max-height: 360px;
 }
 
 .content-preview-grid {

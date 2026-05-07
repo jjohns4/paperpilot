@@ -23,3 +23,10 @@ export function truncatePreview(text: string, maxLength: number): string {
   }
   return `${normalized.slice(0, maxLength).trimEnd()}...`;
 }
+
+export function formatScore(value: number | null): string {
+  if (value === null || Number.isNaN(value)) {
+    return "n/a";
+  }
+  return value.toFixed(3);
+}

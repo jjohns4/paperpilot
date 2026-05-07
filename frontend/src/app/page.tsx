@@ -9,13 +9,20 @@ import { RightWorkspaceTabs } from "@/components/RightWorkspaceTabs";
 import { TokenGate } from "@/components/TokenGate";
 import {
   ApiClientError,
+  askPaperQuestion,
   getPaper,
   listPaperChunks,
   listPaperPages,
   listPapers,
   uploadPaper,
 } from "@/lib/api";
-import type { Paper, PaperChunk, PaperPage } from "@/lib/types";
+import type {
+  Paper,
+  PaperChunk,
+  PaperPage,
+  QAAnswer,
+  RetrievalMode,
+} from "@/lib/types";
 
 const TOKEN_STORAGE_KEY = "paperpilot.beta_access_token";
 const POLL_INTERVAL_MS = 2000;
@@ -53,6 +60,8 @@ function isPdfUploadCandidate(file: File): boolean {
 export default function HomePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedPaperIdRef = useRef<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const qaRequestIdRef = useRef(0);
 
   const [isHydrated, setIsHydrated] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -71,6 +80,12 @@ export default function HomePage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [contentErrorMessage, setContentErrorMessage] = useState<string | null>(null);
+  const [qaQuestion, setQaQuestion] = useState("");
+  const [qaRetrievalMode, setQaRetrievalMode] = useState<RetrievalMode>("hybrid");
+  const [qaTopK, setQaTopK] = useState(5);
+  const [isAsking, setIsAsking] = useState(false);
+  const [qaAnswer, setQaAnswer] = useState<QAAnswer | null>(null);
+  const [qaErrorMessage, setQaErrorMessage] = useState<string | null>(null);
   const selectedPollingPaperId = selectedPaper?.id ?? null;
   const selectedPollingStatus = selectedPaper?.status ?? null;
 
@@ -84,6 +99,21 @@ export default function HomePage() {
     setPaperChunks([]);
     setContentErrorMessage(null);
   }, []);
+
+  const invalidateQaRequests = useCallback(() => {
+    qaRequestIdRef.current += 1;
+  }, []);
+
+  const clearQaFeedback = useCallback(() => {
+    setQaAnswer(null);
+    setQaErrorMessage(null);
+    setIsAsking(false);
+  }, []);
+
+  const cancelCurrentQaFeedback = useCallback(() => {
+    invalidateQaRequests();
+    clearQaFeedback();
+  }, [clearQaFeedback, invalidateQaRequests]);
 
   const syncPaperIntoLibrary = useCallback((paper: Paper) => {
     setPapers((currentPapers) => {
@@ -104,6 +134,15 @@ export default function HomePage() {
     }
     setIsHydrated(true);
   }, []);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
+
+  useEffect(() => {
+    invalidateQaRequests();
+    clearQaFeedback();
+  }, [selectedPaperId, token, invalidateQaRequests, clearQaFeedback]);
 
   const loadParsedContent = useCallback(
     async (paperId: string, activeToken: string) => {
@@ -385,6 +424,126 @@ export default function HomePage() {
     await loadPapers(token, selectedPaperId || undefined, { refresh: true });
   }
 
+  function handleQaQuestionChange(nextQuestion: string) {
+    cancelCurrentQaFeedback();
+    setQaQuestion(nextQuestion);
+  }
+
+  function handleQaRetrievalModeChange(nextMode: RetrievalMode) {
+    cancelCurrentQaFeedback();
+    setQaRetrievalMode(nextMode);
+  }
+
+  function handleQaTopKChange(nextTopK: number) {
+    cancelCurrentQaFeedback();
+    const normalized = Number.isFinite(nextTopK)
+      ? Math.min(Math.max(Math.trunc(nextTopK), 1), 10)
+      : 5;
+    setQaTopK(normalized);
+  }
+
+  function getAskDisabledReason(): string | null {
+    if (!token) {
+      return "Enter the private beta access token to use grounded QA.";
+    }
+    if (!selectedPaper) {
+      return "Select a paper to ask citation-grounded questions.";
+    }
+    if (selectedPaper.status === "parsing") {
+      return "This paper is still parsing. Ask opens after parsing finishes.";
+    }
+    if (selectedPaper.status === "failed") {
+      return (
+        selectedPaper.error_message ||
+        "Parsing failed for this paper. Ask requires a successfully parsed paper."
+      );
+    }
+    if (selectedPaper.status !== "ready") {
+      return "This paper is not ready for grounded QA yet.";
+    }
+    if (selectedPaper.embedding_status === "embedding") {
+      return "Embeddings are still running. Wait until embedding_status is ready before asking.";
+    }
+    if (selectedPaper.embedding_status === "failed") {
+      return (
+        selectedPaper.embedding_error_message ||
+        "Embeddings failed for this paper. Stage 3D Ask requires a parsed and embedded paper."
+      );
+    }
+    if (selectedPaper.embedding_status !== "ready") {
+      return "Stage 3D Ask currently requires embeddings to be ready for a consistent QA workflow across retrieval modes.";
+    }
+    if (!qaQuestion.trim()) {
+      return "Enter a question to ask the selected paper.";
+    }
+    return null;
+  }
+
+  async function handleAskQuestion() {
+    if (!token || !selectedPaper) {
+      return;
+    }
+
+    const disabledReason = getAskDisabledReason();
+    if (disabledReason) {
+      setQaErrorMessage(disabledReason);
+      return;
+    }
+
+    const cleanedQuestion = qaQuestion.trim();
+    if (!cleanedQuestion) {
+      setQaErrorMessage("Enter a question before asking the paper.");
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+    const requestId = qaRequestIdRef.current + 1;
+    qaRequestIdRef.current = requestId;
+
+    setIsAsking(true);
+    setQaErrorMessage(null);
+    setQaAnswer(null);
+
+    try {
+      const answer = await askPaperQuestion(activeToken, paperId, {
+        query: cleanedQuestion,
+        top_k: qaTopK,
+        retrieval_mode: qaRetrievalMode,
+      });
+
+      if (
+        requestId !== qaRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setQaAnswer(answer);
+    } catch (error) {
+      if (
+        requestId !== qaRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setQaErrorMessage(
+        getUserErrorMessage(error, "Failed to generate a grounded answer."),
+      );
+    } finally {
+      if (
+        requestId === qaRequestIdRef.current &&
+        selectedPaperIdRef.current === paperId &&
+        tokenRef.current === activeToken
+      ) {
+        setIsAsking(false);
+      }
+    }
+  }
+
   const currentStates = [
     { name: "no token", active: !token },
     {
@@ -395,8 +554,12 @@ export default function HomePage() {
     { name: "uploading", active: isUploading },
     { name: "parsing", active: selectedPaper?.status === "parsing" },
     { name: "ready", active: selectedPaper?.status === "ready" },
+    { name: "asking", active: isAsking },
     { name: "selected paper", active: Boolean(selectedPaper) },
-    { name: "error", active: Boolean(errorMessage || contentErrorMessage) },
+    {
+      name: "error",
+      active: Boolean(errorMessage || contentErrorMessage || qaErrorMessage),
+    },
   ];
 
   if (!isHydrated || !token) {
@@ -440,7 +603,23 @@ export default function HomePage() {
           paperChunks={paperChunks}
         />
       }
-      rightSidebar={<RightWorkspaceTabs currentStates={currentStates} />}
+      rightSidebar={
+        <RightWorkspaceTabs
+          currentStates={currentStates}
+          selectedPaper={selectedPaper}
+          qaQuestion={qaQuestion}
+          qaRetrievalMode={qaRetrievalMode}
+          qaTopK={qaTopK}
+          isAsking={isAsking}
+          qaAnswer={qaAnswer}
+          qaErrorMessage={qaErrorMessage}
+          askDisabledReason={getAskDisabledReason()}
+          onQuestionChange={handleQaQuestionChange}
+          onRetrievalModeChange={handleQaRetrievalModeChange}
+          onTopKChange={handleQaTopKChange}
+          onSubmitQuestion={() => void handleAskQuestion()}
+        />
+      }
     />
   );
 }

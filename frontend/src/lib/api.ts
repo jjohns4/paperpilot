@@ -4,6 +4,8 @@ import type {
   PaperListResponse,
   PaperPagesResponse,
   PaperUploadResponse,
+  QAAnswer,
+  QARequestPayload,
 } from "@/lib/types";
 
 const API_BASE_URL =
@@ -110,4 +112,19 @@ export async function listPaperChunks(
     cache: "no-store",
   });
   return parseResponse<PaperChunksResponse>(response);
+}
+
+export async function askPaperQuestion(
+  token: string,
+  paperId: string,
+  payload: QARequestPayload,
+): Promise<QAAnswer> {
+  const response = await fetch(`${API_BASE_URL}/api/papers/${paperId}/qa/ask`, {
+    method: "POST",
+    headers: buildProtectedHeaders(token, {
+      "Content-Type": "application/json",
+    }),
+    body: JSON.stringify(payload),
+  });
+  return parseResponse<QAAnswer>(response);
 }
