@@ -30,6 +30,9 @@ class PaperResponse(BaseModel):
     file_size_bytes: int
     status: PaperStatus
     error_message: str | None
+    embedding_status: str
+    embedding_error_message: str | None
+    embedded_at: datetime | None
     created_at: datetime
     updated_at: datetime
 

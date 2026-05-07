@@ -59,6 +59,11 @@ class PaperRepository:
         self.session.refresh(paper)
         return paper
 
+    def save_embedding_state(self, paper: Paper) -> Paper:
+        """Persist embedding-related updates to a paper record."""
+
+        return self.save(paper)
+
     def get_paper(self, paper_id: UUID) -> Paper | None:
         return self.session.get(Paper, paper_id)
 

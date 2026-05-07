@@ -1,6 +1,6 @@
-# Backend Parsing Foundation
+# Backend Embedding Foundation
 
-This directory now contains the protected backend upload and parsing foundation:
+This directory now contains the protected backend upload, parsing, and embedding foundation:
 
 - backend package metadata
 - environment-backed settings
@@ -9,9 +9,9 @@ This directory now contains the protected backend upload and parsing foundation:
 - SQLAlchemy paper, page, and chunk persistence
 - Alembic migrations for parsed paper storage
 - Redis/RQ background parsing integration
+- embedding provider abstraction and pgvector persistence
 
-Stage 2A implements PDF parsing, pages, chunks, and the background worker only.
-It does not implement embeddings, retrieval, LLM QA, Paper Map, Agent behavior, notes, or export.
+Stage 3A persists embeddings only. It does not implement retrieval, QA, Paper Map, Agent, notes, or export.
 
 ## Local Setup
 
@@ -95,6 +95,26 @@ List parsed chunks:
 curl http://127.0.0.1:8000/api/papers/<paper_id>/chunks \
   -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
 ```
+
+Queue embeddings for a ready paper:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/embeddings \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
+```
+
+Local mock embedding flow:
+
+```bash
+cp .env.example .env
+# keep EMBEDDING_PROVIDER=mock for local no-key runs
+# keep EMBEDDING_DIMENSION=1536 because the Stage 3A pgvector schema is locked to vector(1536)
+```
+
+CORS note:
+
+- `CORS_ALLOWED_ORIGINS` must be a JSON array because `Settings.cors_allowed_origins` is `list[str]`.
+- Example: `CORS_ALLOWED_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]`
 
 Run lightweight parsing metrics on local sample PDFs:
 

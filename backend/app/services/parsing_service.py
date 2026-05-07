@@ -92,6 +92,9 @@ class ParsingService:
             self.content_repository.bulk_create_chunks(chunks)
             paper.status = "ready"
             paper.error_message = None
+            paper.embedding_status = "not_started"
+            paper.embedding_error_message = None
+            paper.embedded_at = None
             self.session.add(paper)
             self.session.commit()
             self.session.refresh(paper)

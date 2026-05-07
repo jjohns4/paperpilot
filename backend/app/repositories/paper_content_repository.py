@@ -52,6 +52,11 @@ class PaperContentRepository:
         )
         return list(self.session.scalars(statement))
 
+    def stage_chunk_embedding_updates(self, chunks: Sequence[PaperChunk]) -> None:
+        """Stage chunk embedding updates in the current transaction."""
+
+        self.session.add_all(chunks)
+
     def get_chunk(self, chunk_id: UUID) -> PaperChunk | None:
         """Fetch a single chunk by id for later feature stages."""
 

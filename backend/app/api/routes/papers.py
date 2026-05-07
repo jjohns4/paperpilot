@@ -17,7 +17,9 @@ from app.schemas.paper import (
     PaperResponse,
     PaperUploadResponse,
 )
+from app.services.embedding_service import EmbeddingService, EmbeddingServiceError
 from app.services.paper_service import PaperService, PaperUploadValidationError
+from app.workers.queue import enqueue_embed_paper
 
 router = APIRouter(
     prefix="/papers",
@@ -97,6 +99,51 @@ def get_paper(
     paper = service.get_paper(paper_id)
     if paper is None:
         raise _paper_not_found_error(paper_id)
+    return _paper_response(paper)
+
+
+@router.post(
+    "/{paper_id}/embeddings",
+    response_model=PaperResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def enqueue_paper_embeddings(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> PaperResponse:
+    service = EmbeddingService(session, settings)
+    try:
+        paper = service.prepare_embedding_job(paper_id)
+    except EmbeddingServiceError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            },
+        ) from exc
+
+    try:
+        enqueue_embed_paper(paper.id)
+    except Exception as exc:
+        failed_paper = service.mark_enqueue_failed(
+            paper.id,
+            "Embedding queue is unavailable. The paper was ready but was not queued for embedding.",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error": {
+                    "code": "embedding_queue_unavailable",
+                    "message": failed_paper.embedding_error_message
+                    or "Embedding queue is unavailable.",
+                }
+            },
+        ) from exc
+
     return _paper_response(paper)
 
 

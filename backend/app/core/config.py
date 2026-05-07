@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     )
     paperpilot_access_token: SecretStr | None = None
     upload_max_mb: int = 50
+    embedding_provider: str = "mock"
+    embedding_dimension: int = 1536
+    embedding_batch_size: int = 32
+    auto_embed_after_parse: bool = False
     openai_api_key: SecretStr | None = None
     openai_default_model: str = "gpt-5.5"
     openai_embedding_model: str = "text-embedding-3-small"
@@ -39,10 +43,21 @@ class Settings(BaseSettings):
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
     def parse_cors_allowed_origins(cls, value: object) -> object:
-        """Allow comma-separated env values for local frontend origins."""
+        """Allow direct string overrides while env files should use JSON arrays."""
 
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
+
+    @field_validator("embedding_dimension")
+    @classmethod
+    def validate_embedding_dimension(cls, value: int) -> int:
+        """Keep Stage 3A embedding dimension aligned with the schema."""
+
+        if value != 1536:
+            raise ValueError(
+                "Stage 3A database schema uses pgvector vector(1536); changing dimensions requires a migration/model update.",
+            )
         return value
 
 

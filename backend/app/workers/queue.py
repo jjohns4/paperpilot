@@ -30,3 +30,12 @@ def enqueue_parse_paper(paper_id: UUID | str):
         "app.workers.parse_jobs.parse_paper_job",
         str(paper_id),
     )
+
+
+def enqueue_embed_paper(paper_id: UUID | str):
+    """Enqueue a paper embedding job by paper id."""
+
+    return get_paperpilot_queue().enqueue(
+        "app.workers.embedding_jobs.embed_paper_job",
+        str(paper_id),
+    )

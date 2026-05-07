@@ -1,5 +1,6 @@
 """Service layer for PaperPilot backend."""
 
+from app.services.embedding_service import EmbeddingService, EmbeddingServiceError
 from app.services.parsing_service import ParsingService
 from app.services.paper_service import (
     PaperService,
@@ -10,6 +11,8 @@ from app.services.paper_service import (
 )
 
 __all__ = [
+    "EmbeddingService",
+    "EmbeddingServiceError",
     "ParsingService",
     "PaperService",
     "PaperUploadValidationError",
