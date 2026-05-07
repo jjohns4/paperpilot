@@ -100,3 +100,57 @@ export type QAAnswer = {
   retrieval_mode: RetrievalMode;
   top_k: number;
 };
+
+export type PaperMapCitation = {
+  citation_id: string;
+  chunk_id: string;
+  chunk_index: number;
+  page_start: number;
+  page_end: number;
+  section: string | null;
+  quote_preview: string;
+};
+
+export type PaperMapSectionItem = {
+  text: string;
+  citation_ids: string[];
+};
+
+export type PaperMapSection = {
+  title: string;
+  summary: string;
+  items: PaperMapSectionItem[];
+  citation_ids: string[];
+};
+
+export type PaperMapRetrievalTraceItem = {
+  task_name: string;
+  query: string;
+  chunk_id: string;
+  chunk_index: number;
+  page_start: number;
+  page_end: number;
+  section: string | null;
+  rank: number;
+  selected_for_map: boolean;
+  citation_id: string | null;
+  final_score: number;
+  vector_score: number | null;
+  lexical_score: number | null;
+};
+
+export type PaperMapResponse = {
+  paper_id: string;
+  status: "generated" | "failed";
+  one_sentence_summary: PaperMapSection;
+  research_problem: PaperMapSection;
+  contributions: PaperMapSection;
+  method_pipeline: PaperMapSection;
+  experiments: PaperMapSection;
+  limitations: PaperMapSection;
+  suggested_reading_path: PaperMapSection;
+  key_terms: PaperMapSectionItem[];
+  citations: PaperMapCitation[];
+  retrieval_trace: PaperMapRetrievalTraceItem[];
+  generated_at: string | null;
+};

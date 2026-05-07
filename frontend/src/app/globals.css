@@ -694,7 +694,8 @@ button {
 }
 
 .ask-form,
-.ask-results {
+.ask-results,
+.paper-map-results {
   display: grid;
   gap: 14px;
 }
@@ -754,6 +755,33 @@ button {
 .citation-list,
 .evidence-list {
   max-height: 360px;
+}
+
+.paper-map-section-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.paper-map-summary {
+  margin: 12px 0 0;
+  color: var(--ink);
+  line-height: 1.75;
+}
+
+.paper-map-items-list {
+  max-height: none;
+}
+
+.paper-map-item-header,
+.citation-chip-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.paper-map-item-header {
+  justify-content: space-between;
 }
 
 .evidence-details {

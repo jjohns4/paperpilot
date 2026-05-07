@@ -2,6 +2,7 @@ import type {
   Paper,
   PaperChunksResponse,
   PaperListResponse,
+  PaperMapResponse,
   PaperPagesResponse,
   PaperUploadResponse,
   QAAnswer,
@@ -138,4 +139,29 @@ export async function askPaperQuestion(
     body: JSON.stringify(payload),
   });
   return parseResponse<QAAnswer>(response);
+}
+
+export async function getPaperMap(
+  token: string,
+  paperId: string,
+): Promise<PaperMapResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/papers/${paperId}/paper-map`, {
+    headers: buildProtectedHeaders(token),
+    cache: "no-store",
+  });
+  return parseResponse<PaperMapResponse>(response);
+}
+
+export async function generatePaperMap(
+  token: string,
+  paperId: string,
+): Promise<PaperMapResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/api/papers/${paperId}/paper-map/generate`,
+    {
+      method: "POST",
+      headers: buildProtectedHeaders(token),
+    },
+  );
+  return parseResponse<PaperMapResponse>(response);
 }

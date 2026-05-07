@@ -1,9 +1,10 @@
 import { useState } from "react";
 
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { formatScore, truncatePreview } from "@/lib/format";
+import { formatScore, formatTimestamp, truncatePreview } from "@/lib/format";
 import type {
   Paper,
+  PaperMapResponse,
   QAAnswer,
   RetrievalMode,
 } from "@/lib/types";
@@ -20,9 +21,23 @@ type AskReadiness = {
   canGenerateEmbeddings: boolean;
 };
 
+type PaperMapReadiness = {
+  title: string;
+  message: string;
+  tone: "default" | "progress" | "ready" | "error";
+  canGenerateEmbeddings: boolean;
+  canGeneratePaperMap: boolean;
+};
+
 type RightWorkspaceTabsProps = {
   currentStates: WorkspaceState[];
   selectedPaper: Paper | null;
+  paperMap: PaperMapResponse | null;
+  isGeneratingPaperMap: boolean;
+  paperMapErrorMessage: string | null;
+  paperMapNotGenerated: boolean;
+  paperMapDisabledReason: string | null;
+  paperMapReadiness: PaperMapReadiness;
   qaQuestion: string;
   qaRetrievalMode: RetrievalMode;
   qaTopK: number;
@@ -36,6 +51,7 @@ type RightWorkspaceTabsProps = {
   onRetrievalModeChange: (value: RetrievalMode) => void;
   onTopKChange: (value: number) => void;
   onGenerateEmbeddings: () => void;
+  onGeneratePaperMap: () => void;
   onSubmitQuestion: () => void;
 };
 
@@ -44,6 +60,12 @@ type TabKey = "Paper Map" | "Ask" | "Read" | "Notes";
 export function RightWorkspaceTabs({
   currentStates,
   selectedPaper,
+  paperMap,
+  isGeneratingPaperMap,
+  paperMapErrorMessage,
+  paperMapNotGenerated,
+  paperMapDisabledReason,
+  paperMapReadiness,
   qaQuestion,
   qaRetrievalMode,
   qaTopK,
@@ -57,9 +79,18 @@ export function RightWorkspaceTabs({
   onRetrievalModeChange,
   onTopKChange,
   onGenerateEmbeddings,
+  onGeneratePaperMap,
   onSubmitQuestion,
 }: RightWorkspaceTabsProps) {
   const [activeTab, setActiveTab] = useState<TabKey>("Ask");
+  const paperMapReadinessClassName =
+    paperMapReadiness.tone === "ready"
+      ? "status-card status-ready-card ask-readiness-card"
+      : paperMapReadiness.tone === "progress"
+        ? "status-card status-parsing-card ask-readiness-card"
+        : paperMapReadiness.tone === "error"
+          ? "status-card status-failed-card ask-readiness-card"
+          : "status-card ask-readiness-card";
   const askReadinessClassName =
     askReadiness.tone === "ready"
       ? "status-card status-ready-card ask-readiness-card"
@@ -84,6 +115,35 @@ export function RightWorkspaceTabs({
         (selectedPaper?.status === "ready" &&
           selectedPaper.embedding_status === "ready")),
   );
+  const showPaperMapDisabledHint = Boolean(
+    paperMapDisabledReason &&
+      (paperMapReadiness.tone === "ready" ||
+        (selectedPaper?.status === "ready" &&
+          selectedPaper.embedding_status === "ready")),
+  );
+  const paperMapStatusChip =
+    !selectedPaper || selectedPaper.status !== "ready"
+      ? null
+      : selectedPaper.embedding_status === "ready"
+        ? paperMap?.status === "generated"
+          ? "Map ready"
+          : paperMap?.status === "failed"
+            ? "Map failed"
+            : "AI ready"
+        : selectedPaper.embedding_status === "embedding" || isStartingEmbeddings
+          ? "Preparing AI"
+          : "Parsed";
+  const paperMapSections = paperMap
+    ? [
+        paperMap.one_sentence_summary,
+        paperMap.research_problem,
+        paperMap.contributions,
+        paperMap.method_pipeline,
+        paperMap.experiments,
+        paperMap.limitations,
+        paperMap.suggested_reading_path,
+      ]
+    : [];
 
   return (
     <aside className="workspace-panel right-rail">
@@ -110,14 +170,310 @@ export function RightWorkspaceTabs({
 
       <div className="tab-stack">
         {activeTab === "Paper Map" ? (
-          <div className="tab-card">
+          <div className="tab-card ask-tab-card">
             <p className="section-kicker">Paper Map</p>
-            <h3>Coming after grounded QA foundation</h3>
+            <h3>Bounded reading map</h3>
             <p>
-              Parsing, embeddings, retrieval, and grounded QA are now the
-              active backend path. Paper Map generation still comes after this
-              evidence-first reading foundation.
+              Paper Map is a structured reading view, not generic chat. It uses
+              fixed retrieval tasks over the selected paper and returns sections,
+              citations, and a retrieval trace from the backend only.
             </p>
+
+            <div className="ask-signals">
+              <span className="chip accent">Private beta</span>
+              <span className="chip muted">Do not upload sensitive documents</span>
+              <span className="chip">Paper Map uses cited paper evidence</span>
+            </div>
+
+            <div className={paperMapReadinessClassName}>
+              <div className="ask-readiness-header">
+                <div>
+                  <strong>{paperMapReadiness.title}</strong>
+                  <p>{paperMapReadiness.message}</p>
+                </div>
+                {paperMapStatusChip ? (
+                  <span className="chip">{paperMapStatusChip}</span>
+                ) : null}
+              </div>
+
+              {paperMapReadiness.canGenerateEmbeddings ||
+              paperMapReadiness.canGeneratePaperMap ? (
+                <div className="ask-readiness-actions">
+                  {paperMapReadiness.canGenerateEmbeddings ? (
+                    <button
+                      type="button"
+                      className="secondary-action"
+                      onClick={onGenerateEmbeddings}
+                      disabled={isStartingEmbeddings}
+                    >
+                      {selectedPaper?.embedding_status === "failed"
+                        ? "Retry embeddings"
+                        : "Generate embeddings"}
+                    </button>
+                  ) : null}
+                  {paperMapReadiness.canGeneratePaperMap ? (
+                    <button
+                      type="button"
+                      className="primary-action"
+                      onClick={onGeneratePaperMap}
+                      disabled={Boolean(paperMapDisabledReason) || isGeneratingPaperMap}
+                    >
+                      {isGeneratingPaperMap
+                        ? "Generating Paper Map..."
+                        : paperMap?.status === "failed"
+                          ? "Retry Paper Map"
+                          : paperMap?.status === "generated"
+                            ? "Regenerate Paper Map"
+                            : "Generate Paper Map"}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            <ErrorAlert message={paperMapErrorMessage} />
+
+            {showPaperMapDisabledHint ? (
+              <p className="form-hint">{paperMapDisabledReason}</p>
+            ) : null}
+
+            {paperMap ? (
+              <div className="paper-map-results">
+                <div
+                  className={
+                    paperMap.status === "generated"
+                      ? "status-card status-ready-card compact-status answer-card"
+                      : "status-card status-failed-card compact-status answer-card"
+                  }
+                >
+                  <div className="answer-card-header">
+                    <div>
+                      <p className="section-kicker">Paper Map status</p>
+                      <strong>
+                        {paperMap.status === "generated"
+                          ? "Structured Paper Map ready"
+                          : "Paper Map generation failed"}
+                      </strong>
+                    </div>
+                    <span className="chip muted">{paperMap.status}</span>
+                  </div>
+                  <p className="answer-body">
+                    {paperMap.status === "generated"
+                      ? "This stored Paper Map was generated from fixed retrieval tasks over the selected paper."
+                      : "The stored Paper Map is marked failed. You can retry generation after reviewing readiness and citations."}
+                  </p>
+                  <div className="answer-meta">
+                    <span>Paper: {selectedPaper?.original_filename ?? "Selected paper"}</span>
+                    <span>
+                      Generated:{" "}
+                      {paperMap.generated_at
+                        ? formatTimestamp(paperMap.generated_at)
+                        : "not recorded"}
+                    </span>
+                    <span>{paperMap.citations.length} citations</span>
+                  </div>
+                </div>
+
+                <div className="paper-map-section-grid">
+                  {paperMapSections.map((section) => (
+                    <article key={section.title} className="preview-card">
+                      <div className="preview-card-header">
+                        <div>
+                          <p className="section-kicker">Section</p>
+                          <h3>{section.title}</h3>
+                        </div>
+                        {section.citation_ids.length > 0 ? (
+                          <div className="citation-chip-row">
+                            {section.citation_ids.map((citationId) => (
+                              <span key={citationId} className="chip muted">
+                                {citationId}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="chip muted">evidence limited</span>
+                        )}
+                      </div>
+                      <p className="paper-map-summary">{section.summary}</p>
+
+                      {section.items.length > 0 ? (
+                        <div className="preview-list paper-map-items-list">
+                          {section.items.map((item, index) => (
+                            <article
+                              key={`${section.title}-${index}`}
+                              className="preview-entry"
+                            >
+                              <div className="paper-map-item-header">
+                                <strong>Evidence-backed point</strong>
+                                {item.citation_ids.length > 0 ? (
+                                  <div className="citation-chip-row">
+                                    {item.citation_ids.map((citationId) => (
+                                      <span key={citationId} className="chip muted">
+                                        {citationId}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : null}
+                              </div>
+                              <p>{item.text}</p>
+                            </article>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="preview-empty">
+                          No additional structured items were returned for this section.
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+
+                <div className="preview-card">
+                  <div className="preview-card-header">
+                    <div>
+                      <p className="section-kicker">Key terms</p>
+                      <h3>{paperMap.key_terms.length} extracted terms</h3>
+                    </div>
+                    <span className="chip muted">backend Paper Map output</span>
+                  </div>
+
+                  {paperMap.key_terms.length > 0 ? (
+                    <div className="preview-list paper-map-items-list">
+                      {paperMap.key_terms.map((term, index) => (
+                        <article key={`${term.text}-${index}`} className="preview-entry">
+                          <div className="paper-map-item-header">
+                            <strong>{term.text}</strong>
+                            {term.citation_ids.length > 0 ? (
+                              <div className="citation-chip-row">
+                                {term.citation_ids.map((citationId) => (
+                                  <span key={citationId} className="chip muted">
+                                    {citationId}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="preview-empty">
+                      No key terms were returned for this Paper Map.
+                    </div>
+                  )}
+                </div>
+
+                <div className="preview-card">
+                  <div className="preview-card-header">
+                    <div>
+                      <p className="section-kicker">Citations</p>
+                      <h3>{paperMap.citations.length} evidence citations</h3>
+                    </div>
+                    <span className="chip muted">selected evidence only</span>
+                  </div>
+
+                  {paperMap.citations.length > 0 ? (
+                    <div className="preview-list citation-list">
+                      {paperMap.citations.map((citation) => (
+                        <article key={citation.citation_id} className="preview-entry">
+                          <div className="preview-meta-line">
+                            <strong>{citation.citation_id}</strong>
+                            <span>
+                              pages {citation.page_start}-{citation.page_end}
+                            </span>
+                          </div>
+                          <div className="chunk-submeta">
+                            <span>chunk #{citation.chunk_index}</span>
+                            {citation.section ? (
+                              <span>section: {citation.section}</span>
+                            ) : null}
+                          </div>
+                          <p>{truncatePreview(citation.quote_preview, 220)}</p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="preview-empty">
+                      No citation metadata is available for this Paper Map result.
+                    </div>
+                  )}
+                </div>
+
+                <details className="preview-card evidence-details">
+                  <summary className="evidence-summary">
+                    <div>
+                      <p className="section-kicker">Retrieval trace</p>
+                      <h3>{paperMap.retrieval_trace.length} trace items</h3>
+                    </div>
+                    <span className="chip muted">secondary transparency detail</span>
+                  </summary>
+
+                  {paperMap.retrieval_trace.length > 0 ? (
+                    <div className="preview-list evidence-list">
+                      {paperMap.retrieval_trace.map((traceItem) => (
+                        <article
+                          key={`${traceItem.task_name}-${traceItem.chunk_id}-${traceItem.rank}`}
+                          className="preview-entry"
+                        >
+                          <div className="preview-meta-line">
+                            <strong>{traceItem.task_name}</strong>
+                            <span>
+                              pages {traceItem.page_start}-{traceItem.page_end}
+                            </span>
+                          </div>
+                          <div className="chunk-submeta">
+                            <span>chunk #{traceItem.chunk_index}</span>
+                            <span>rank {traceItem.rank}</span>
+                            {traceItem.citation_id ? (
+                              <span>{traceItem.citation_id}</span>
+                            ) : null}
+                            {traceItem.section ? (
+                              <span>section: {traceItem.section}</span>
+                            ) : null}
+                            <span>final: {formatScore(traceItem.final_score)}</span>
+                            {traceItem.vector_score !== null ? (
+                              <span>vector: {formatScore(traceItem.vector_score)}</span>
+                            ) : null}
+                            {traceItem.lexical_score !== null ? (
+                              <span>lexical: {formatScore(traceItem.lexical_score)}</span>
+                            ) : null}
+                            <span>
+                              {traceItem.selected_for_map
+                                ? "selected for map"
+                                : "not selected"}
+                            </span>
+                          </div>
+                          <p>{traceItem.query}</p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="preview-empty">
+                      No retrieval trace is available for this Paper Map.
+                    </div>
+                  )}
+                </details>
+              </div>
+            ) : paperMapNotGenerated ? (
+              <div className="empty-card ask-empty-card">
+                <strong>No Paper Map generated yet.</strong>
+                <p>
+                  AI search is ready. Generate Paper Map to build the bounded
+                  reading view with structured sections, citations, and retrieval
+                  trace.
+                </p>
+              </div>
+            ) : (
+              <div className="empty-card ask-empty-card">
+                <strong>Paper Map appears here</strong>
+                <p>
+                  Current stage supports protected upload, parsing,
+                  pages/chunks preview, grounding-aware Ask, and the real Paper
+                  Map tab. Generate or load a map from the backend to read the
+                  structured paper view.
+                </p>
+              </div>
+            )}
           </div>
         ) : null}
 

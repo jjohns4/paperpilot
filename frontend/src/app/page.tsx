@@ -11,7 +11,9 @@ import {
   ApiClientError,
   askPaperQuestion,
   enqueuePaperEmbeddings,
+  generatePaperMap,
   getPaper,
+  getPaperMap,
   listPaperChunks,
   listPaperPages,
   listPapers,
@@ -20,6 +22,7 @@ import {
 import type {
   Paper,
   PaperChunk,
+  PaperMapResponse,
   PaperPage,
   QAAnswer,
   RetrievalMode,
@@ -64,6 +67,7 @@ export default function HomePage() {
   const tokenRef = useRef<string | null>(null);
   const embeddingRequestIdRef = useRef(0);
   const qaRequestIdRef = useRef(0);
+  const paperMapRequestIdRef = useRef(0);
 
   const [isHydrated, setIsHydrated] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -89,9 +93,19 @@ export default function HomePage() {
   const [isAsking, setIsAsking] = useState(false);
   const [qaAnswer, setQaAnswer] = useState<QAAnswer | null>(null);
   const [qaErrorMessage, setQaErrorMessage] = useState<string | null>(null);
+  const [paperMap, setPaperMap] = useState<PaperMapResponse | null>(null);
+  const [isPaperMapLoading, setIsPaperMapLoading] = useState(false);
+  const [isGeneratingPaperMap, setIsGeneratingPaperMap] = useState(false);
+  const [paperMapErrorMessage, setPaperMapErrorMessage] = useState<string | null>(
+    null,
+  );
+  const [paperMapNotGenerated, setPaperMapNotGenerated] = useState(false);
   const selectedPollingPaperId = selectedPaper?.id ?? null;
   const selectedPollingStatus = selectedPaper?.status ?? null;
   const selectedPollingEmbeddingStatus = selectedPaper?.embedding_status ?? null;
+  const selectedPaperMapPaperId = selectedPaper?.id ?? null;
+  const selectedPaperMapStatus = selectedPaper?.status ?? null;
+  const selectedPaperMapEmbeddingStatus = selectedPaper?.embedding_status ?? null;
 
   const setActivePaperId = useCallback((paperId: string | null) => {
     selectedPaperIdRef.current = paperId;
@@ -112,6 +126,10 @@ export default function HomePage() {
     embeddingRequestIdRef.current += 1;
   }, []);
 
+  const invalidatePaperMapRequests = useCallback(() => {
+    paperMapRequestIdRef.current += 1;
+  }, []);
+
   const clearQaFeedback = useCallback(() => {
     setQaAnswer(null);
     setQaErrorMessage(null);
@@ -120,6 +138,14 @@ export default function HomePage() {
 
   const clearEmbeddingFeedback = useCallback(() => {
     setIsStartingEmbeddings(false);
+  }, []);
+
+  const clearPaperMapFeedback = useCallback(() => {
+    setPaperMap(null);
+    setIsPaperMapLoading(false);
+    setIsGeneratingPaperMap(false);
+    setPaperMapErrorMessage(null);
+    setPaperMapNotGenerated(false);
   }, []);
 
   const cancelCurrentQaFeedback = useCallback(() => {
@@ -131,6 +157,11 @@ export default function HomePage() {
     invalidateEmbeddingRequests();
     clearEmbeddingFeedback();
   }, [clearEmbeddingFeedback, invalidateEmbeddingRequests]);
+
+  const cancelCurrentPaperMapFeedback = useCallback(() => {
+    invalidatePaperMapRequests();
+    clearPaperMapFeedback();
+  }, [clearPaperMapFeedback, invalidatePaperMapRequests]);
 
   const syncPaperIntoLibrary = useCallback((paper: Paper) => {
     setPapers((currentPapers) => {
@@ -159,7 +190,14 @@ export default function HomePage() {
   useEffect(() => {
     cancelCurrentQaFeedback();
     cancelCurrentEmbeddingFeedback();
-  }, [selectedPaperId, token, cancelCurrentEmbeddingFeedback, cancelCurrentQaFeedback]);
+    cancelCurrentPaperMapFeedback();
+  }, [
+    selectedPaperId,
+    token,
+    cancelCurrentEmbeddingFeedback,
+    cancelCurrentPaperMapFeedback,
+    cancelCurrentQaFeedback,
+  ]);
 
   const loadParsedContent = useCallback(
     async (paperId: string, activeToken: string) => {
@@ -233,6 +271,64 @@ export default function HomePage() {
       }
     },
     [clearParsedContent, loadParsedContent, setActivePaperId, syncPaperIntoLibrary],
+  );
+
+  const loadExistingPaperMap = useCallback(
+    async (paperId: string, activeToken: string) => {
+      const requestId = paperMapRequestIdRef.current + 1;
+      paperMapRequestIdRef.current = requestId;
+      setIsPaperMapLoading(true);
+      setPaperMapErrorMessage(null);
+      setPaperMapNotGenerated(false);
+
+      try {
+        const response = await getPaperMap(activeToken, paperId);
+
+        if (
+          requestId !== paperMapRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        setPaperMap(response);
+        setPaperMapNotGenerated(false);
+      } catch (error) {
+        if (
+          requestId !== paperMapRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        if (
+          error instanceof ApiClientError &&
+          error.code === "paper_map_not_found"
+        ) {
+          setPaperMap(null);
+          setPaperMapNotGenerated(true);
+          setPaperMapErrorMessage(null);
+          return;
+        }
+
+        setPaperMap(null);
+        setPaperMapNotGenerated(false);
+        setPaperMapErrorMessage(
+          getUserErrorMessage(error, "Failed to load the stored Paper Map."),
+        );
+      } finally {
+        if (
+          requestId === paperMapRequestIdRef.current &&
+          selectedPaperIdRef.current === paperId &&
+          tokenRef.current === activeToken
+        ) {
+          setIsPaperMapLoading(false);
+        }
+      }
+    },
+    [],
   );
 
   const loadPapers = useCallback(
@@ -355,6 +451,40 @@ export default function HomePage() {
     selectedPollingPaperId,
     selectedPollingStatus,
     syncPaperIntoLibrary,
+    token,
+  ]);
+
+  useEffect(() => {
+    if (!token || !selectedPaperMapPaperId) {
+      return;
+    }
+
+    if (
+      selectedPaperMapStatus !== "ready" ||
+      selectedPaperMapEmbeddingStatus !== "ready"
+    ) {
+      return;
+    }
+
+    if (
+      paperMap ||
+      paperMapNotGenerated ||
+      isPaperMapLoading ||
+      isGeneratingPaperMap
+    ) {
+      return;
+    }
+
+    void loadExistingPaperMap(selectedPaperMapPaperId, token);
+  }, [
+    isGeneratingPaperMap,
+    isPaperMapLoading,
+    loadExistingPaperMap,
+    paperMap,
+    paperMapNotGenerated,
+    selectedPaperMapEmbeddingStatus,
+    selectedPaperMapPaperId,
+    selectedPaperMapStatus,
     token,
   ]);
 
@@ -514,6 +644,68 @@ export default function HomePage() {
     }
   }
 
+  async function handleGeneratePaperMap() {
+    if (!token || !selectedPaper || selectedPaper.status !== "ready") {
+      return;
+    }
+
+    if (selectedPaper.embedding_status !== "ready") {
+      setPaperMapErrorMessage(
+        "AI search needs to be ready before Paper Map can be generated.",
+      );
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+    const requestId = paperMapRequestIdRef.current + 1;
+    paperMapRequestIdRef.current = requestId;
+
+    setIsGeneratingPaperMap(true);
+    setPaperMapErrorMessage(null);
+    setPaperMapNotGenerated(false);
+    setSuccessMessage(null);
+
+    try {
+      const response = await generatePaperMap(activeToken, paperId);
+
+      if (
+        requestId !== paperMapRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setPaperMap(response);
+      setSuccessMessage(
+        response.status === "generated"
+          ? "Paper Map generated from bounded retrieved evidence."
+          : "Paper Map generation finished with an evidence-insufficient failed state.",
+      );
+    } catch (error) {
+      if (
+        requestId !== paperMapRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setPaperMapErrorMessage(
+        getUserErrorMessage(error, "Failed to generate the Paper Map."),
+      );
+    } finally {
+      if (
+        requestId === paperMapRequestIdRef.current &&
+        selectedPaperIdRef.current === paperId &&
+        tokenRef.current === activeToken
+      ) {
+        setIsGeneratingPaperMap(false);
+      }
+    }
+  }
+
   function handleQaQuestionChange(nextQuestion: string) {
     cancelCurrentQaFeedback();
     setQaQuestion(nextQuestion);
@@ -565,6 +757,40 @@ export default function HomePage() {
     }
     if (!qaQuestion.trim()) {
       return "Enter a question to ask the selected paper.";
+    }
+    return null;
+  }
+
+  function getPaperMapDisabledReason(): string | null {
+    if (!token) {
+      return "Enter the private beta token to use Paper Map.";
+    }
+    if (!selectedPaper) {
+      return "Select a paper to load or generate a Paper Map.";
+    }
+    if (selectedPaper.status === "parsing") {
+      return "This PDF is still being parsed. Paper Map needs parsed text first.";
+    }
+    if (selectedPaper.status === "failed") {
+      return (
+        selectedPaper.error_message ||
+        "Parsing failed for this paper. Paper Map requires a successfully parsed paper."
+      );
+    }
+    if (selectedPaper.status !== "ready") {
+      return "This paper is not ready for Paper Map generation yet.";
+    }
+    if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
+      return "AI search is being prepared. Paper Map opens when embeddings finish.";
+    }
+    if (selectedPaper.embedding_status === "failed") {
+      return (
+        selectedPaper.embedding_error_message ||
+        "AI search preparation failed. Retry embeddings before generating a Paper Map."
+      );
+    }
+    if (selectedPaper.embedding_status !== "ready") {
+      return "AI search needs to be ready before Paper Map can be generated.";
     }
     return null;
   }
@@ -665,6 +891,166 @@ export default function HomePage() {
     };
   }
 
+  function getPaperMapReadinessState(): {
+    title: string;
+    message: string;
+    tone: "default" | "progress" | "ready" | "error";
+    canGenerateEmbeddings: boolean;
+    canGeneratePaperMap: boolean;
+  } {
+    if (!token) {
+      return {
+        title: "Private beta access required",
+        message:
+          "Enter the private beta token to load or generate a Paper Map.",
+        tone: "default",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (!selectedPaper) {
+      return {
+        title: "Select a paper",
+        message:
+          "Choose a paper from the library to inspect readiness and generate a structured Paper Map.",
+        tone: "default",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (selectedPaper.status === "parsing") {
+      return {
+        title: "Parsing PDF...",
+        message: "Paper Map needs parsed text first. It opens after parsing finishes.",
+        tone: "progress",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (selectedPaper.status === "failed") {
+      return {
+        title: "Parsing failed",
+        message:
+          selectedPaper.error_message ||
+          "This paper could not be parsed, so Paper Map cannot start yet.",
+        tone: "error",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (selectedPaper.status !== "ready") {
+      return {
+        title: "Paper not ready",
+        message: "This paper is not ready for Paper Map generation yet.",
+        tone: "default",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
+      return {
+        title: "Preparing AI search...",
+        message:
+          "AI search is being prepared. Paper Map opens when embeddings are ready.",
+        tone: "progress",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (selectedPaper.embedding_status === "failed") {
+      return {
+        title: "AI search preparation failed",
+        message:
+          selectedPaper.embedding_error_message ||
+          "Paper Map needs AI search to be ready first. Retry embeddings to continue.",
+        tone: "error",
+        canGenerateEmbeddings: true,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (selectedPaper.embedding_status !== "ready") {
+      return {
+        title: "AI search is not ready",
+        message:
+          "Generate embeddings first. Paper Map uses the bounded retrieval foundation over embedded paper evidence.",
+        tone: "default",
+        canGenerateEmbeddings: true,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (isGeneratingPaperMap) {
+      return {
+        title: "Generating Paper Map...",
+        message:
+          "PaperPilot is running fixed retrieval tasks and grounding a structured reading map.",
+        tone: "progress",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (isPaperMapLoading) {
+      return {
+        title: "Loading stored Paper Map...",
+        message:
+          "Checking whether this paper already has a generated bounded reading map.",
+        tone: "progress",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (paperMap?.status === "generated") {
+      return {
+        title: "Paper Map ready",
+        message:
+          "A stored structured Paper Map is available for this paper, with citations and retrieval trace.",
+        tone: "ready",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: false,
+      };
+    }
+
+    if (paperMap?.status === "failed") {
+      return {
+        title: "Paper Map generation failed. You can retry.",
+        message:
+          "The stored result is marked failed. Retry to regenerate the bounded Paper Map from current evidence.",
+        tone: "error",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: true,
+      };
+    }
+
+    if (paperMapNotGenerated) {
+      return {
+        title: "No Paper Map generated yet.",
+        message:
+          "AI search is ready. Generate a structured Paper Map from fixed retrieval tasks and cited evidence.",
+        tone: "default",
+        canGenerateEmbeddings: false,
+        canGeneratePaperMap: true,
+      };
+    }
+
+    return {
+      title: "Paper Map available once requested",
+      message:
+        "This paper is ready for bounded Paper Map generation. Generate it when you want the structured reading view.",
+      tone: "ready",
+      canGenerateEmbeddings: false,
+      canGeneratePaperMap: true,
+    };
+  }
+
   async function handleAskQuestion() {
     if (!token || !selectedPaper) {
       return;
@@ -744,7 +1130,12 @@ export default function HomePage() {
     { name: "selected paper", active: Boolean(selectedPaper) },
     {
       name: "error",
-      active: Boolean(errorMessage || contentErrorMessage || qaErrorMessage),
+      active: Boolean(
+        errorMessage ||
+          contentErrorMessage ||
+          qaErrorMessage ||
+          paperMapErrorMessage,
+      ),
     },
   ];
 
@@ -793,6 +1184,12 @@ export default function HomePage() {
         <RightWorkspaceTabs
           currentStates={currentStates}
           selectedPaper={selectedPaper}
+          paperMap={paperMap}
+          isGeneratingPaperMap={isGeneratingPaperMap}
+          paperMapErrorMessage={paperMapErrorMessage}
+          paperMapNotGenerated={paperMapNotGenerated}
+          paperMapDisabledReason={getPaperMapDisabledReason()}
+          paperMapReadiness={getPaperMapReadinessState()}
           qaQuestion={qaQuestion}
           qaRetrievalMode={qaRetrievalMode}
           qaTopK={qaTopK}
@@ -806,6 +1203,7 @@ export default function HomePage() {
           onRetrievalModeChange={handleQaRetrievalModeChange}
           onTopKChange={handleQaTopKChange}
           onGenerateEmbeddings={() => void handleGenerateEmbeddings()}
+          onGeneratePaperMap={() => void handleGeneratePaperMap()}
           onSubmitQuestion={() => void handleAskQuestion()}
         />
       }

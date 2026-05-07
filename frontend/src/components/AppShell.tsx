@@ -23,7 +23,7 @@ export function AppShell({
     <main className="workspace-page">
       <header className="topbar">
         <div>
-          <p className="eyebrow">PaperPilot Stage 3E</p>
+          <p className="eyebrow">PaperPilot Stage 4B</p>
           <h1>AI Reading Workspace for Academic PDFs</h1>
         </div>
         <div className="topbar-actions">
@@ -39,17 +39,17 @@ export function AppShell({
           <strong>Private beta notice</strong>
           <p>
             This stage supports protected upload, parsing, UI-triggered AI
-            search preparation, pages and chunks preview, and citation-grounded
-            QA in the Ask tab. It is still a private beta access gate, not full
-            authentication.
+            search preparation, pages and chunks preview, citation-grounded
+            QA in the Ask tab, and a real Paper Map tab backed by the backend
+            bounded reading workflow. It is still a private beta access gate,
+            not full authentication.
           </p>
         </div>
         <div>
           <strong>Document caution</strong>
           <p>
             Do not upload sensitive documents. Private beta storage and access
-            remain intentionally simple, and Paper Map, notes, and export still
-            come later.
+            remain intentionally simple, and notes plus export still come later.
           </p>
         </div>
       </section>

@@ -1,6 +1,6 @@
-# Frontend Stage 3E
+# Frontend Stage 4B
 
-This directory now contains the parsing-aware, embedding-aware, and QA-aware frontend workspace for PaperPilot:
+This directory now contains the parsing-aware, embedding-aware, QA-aware, and Paper Map-aware frontend workspace for PaperPilot:
 
 - a private beta access token gate
 - a real paper upload flow against the backend
@@ -10,9 +10,12 @@ This directory now contains the parsing-aware, embedding-aware, and QA-aware fro
 - pages and chunks preview from protected parsing APIs
 - a real UI trigger for `POST /api/papers/{paper_id}/embeddings`
 - a real Ask tab calling `/api/papers/{paper_id}/qa/ask`
+- a real Paper Map tab calling:
+  - `GET /api/papers/{paper_id}/paper-map`
+  - `POST /api/papers/{paper_id}/paper-map/generate`
 - a componentized workspace-first layout with center PDF placeholder and right-side reading tabs
 
-Stage 3E keeps the existing protected upload, parsing status, pages preview, chunks preview, and grounded QA behavior, and adds a real frontend path for preparing embeddings from the UI. It still does not implement Paper Map, notes, export, PDF rendering, streaming, or Agent workflow.
+Stage 4B keeps the existing protected upload, parsing status, pages preview, chunks preview, embedding trigger, and grounded QA behavior, and adds a real frontend Paper Map tab. It renders structured sections, citations, and retrieval trace from the backend. It still does not implement notes, export, PDF rendering, streaming, or Agent workflow.
 
 ## Local Setup
 
@@ -28,7 +31,7 @@ npm install
 Backend must already be running for the app to work correctly.
 The backend worker must also be running for parsing to complete successfully.
 Pages and chunks preview only appear after the worker finishes parsing the selected paper.
-Grounded QA also requires the selected paper to be parsed and embedded. Stage 3E lets the user trigger embeddings from the Ask workflow instead of using curl.
+Grounded QA and Paper Map both require the selected paper to be parsed and embedded. The frontend now lets the user trigger embeddings and Paper Map generation from the UI instead of using curl.
 
 Frontend API base URL is configured through `NEXT_PUBLIC_API_BASE_URL`.
 For local development the default is:
@@ -47,7 +50,7 @@ npm run dev
 Stage 3E also requires entering the private beta access token in the browser.
 The token is stored in localStorage for beta convenience; this is not full authentication.
 
-## Stage 3E local smoke
+## Stage 4B local smoke
 
 Run the backend, Redis, Postgres, and the RQ worker first, then run the frontend:
 
@@ -66,7 +69,9 @@ In the browser:
 6. Open the `Ask` tab and confirm it explains that AI search is not ready yet.
 7. Click `Generate embeddings`.
 8. Confirm the selected paper moves into an AI preparation state and eventually reaches `AI ready`.
-9. Submit a question and confirm the response shows answer text, citations, and evidence chunks from the backend.
+9. Open the `Paper Map` tab and confirm it either loads a stored Paper Map or offers `Generate Paper Map`.
+10. Generate the Paper Map and confirm the UI renders structured sections, citations, and retrieval trace from the backend.
+11. Open the `Ask` tab and confirm the response shows answer text, citations, and evidence chunks from the backend.
 
 ## Governing Docs
 
