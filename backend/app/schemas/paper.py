@@ -127,3 +127,36 @@ class RetrievalResponse(BaseModel):
     mode: Literal["hybrid", "vector", "lexical"]
     top_k: int
     chunks: list[RetrievedChunk]
+
+
+class QARequest(BaseModel):
+    """Request payload for grounded QA over one paper."""
+
+    query: str
+    top_k: int | None = Field(default=None, ge=1)
+    retrieval_mode: Literal["hybrid", "vector", "lexical"] = "hybrid"
+
+
+class Citation(BaseModel):
+    """Citation metadata for one evidence chunk used in the answer."""
+
+    citation_id: str
+    chunk_id: UUID
+    chunk_index: int
+    page_start: int
+    page_end: int
+    section: str | None
+    quote_preview: str
+
+
+class QAAnswer(BaseModel):
+    """Citation-grounded QA response for one paper question."""
+
+    paper_id: UUID
+    query: str
+    answer: str
+    unsupported: bool
+    citations: list[Citation]
+    evidence_chunks: list[RetrievedChunk]
+    retrieval_mode: Literal["hybrid", "vector", "lexical"]
+    top_k: int

@@ -9,6 +9,7 @@ from app.services.paper_service import (
     validate_pdf_upload_metadata,
     validate_upload_size,
 )
+from app.services.qa_service import QAService, QAServiceError
 from app.services.retrieval_service import RetrievalService, RetrievalServiceError
 
 __all__ = [
@@ -20,6 +21,8 @@ __all__ = [
     "validate_non_empty_upload",
     "validate_pdf_upload_metadata",
     "validate_upload_size",
+    "QAService",
+    "QAServiceError",
     "RetrievalService",
     "RetrievalServiceError",
 ]

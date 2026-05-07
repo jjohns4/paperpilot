@@ -9,6 +9,8 @@ from app.api.deps import require_beta_access_token
 from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.schemas.paper import (
+    QAAnswer,
+    QARequest,
     PaperChunkResponse,
     PaperChunksResponse,
     PaperListResponse,
@@ -21,6 +23,7 @@ from app.schemas.paper import (
 )
 from app.services.embedding_service import EmbeddingService, EmbeddingServiceError
 from app.services.paper_service import PaperService, PaperUploadValidationError
+from app.services.qa_service import QAService, QAServiceError
 from app.services.retrieval_service import RetrievalService, RetrievalServiceError
 from app.workers.queue import enqueue_embed_paper
 
@@ -189,6 +192,28 @@ def search_paper_retrieval(
     try:
         return service.search(paper_id, request)
     except RetrievalServiceError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            },
+        ) from exc
+
+
+@router.post("/{paper_id}/qa/ask", response_model=QAAnswer)
+def ask_paper_question(
+    paper_id: UUID,
+    request: QARequest,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> QAAnswer:
+    service = QAService(session, settings)
+    try:
+        return service.ask_question(paper_id, request)
+    except QAServiceError as exc:
         raise HTTPException(
             status_code=exc.status_code,
             detail={

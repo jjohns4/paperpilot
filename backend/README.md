@@ -1,6 +1,6 @@
-# Backend Retrieval Evaluation Foundation
+# Backend Grounded QA Foundation
 
-This directory now contains the protected backend upload, parsing, embedding, and retrieval foundation:
+This directory now contains the protected backend upload, parsing, embedding, retrieval, and grounded QA foundation:
 
 - backend package metadata
 - environment-backed settings
@@ -11,8 +11,9 @@ This directory now contains the protected backend upload, parsing, embedding, an
 - Redis/RQ background parsing integration
 - embedding provider abstraction and pgvector persistence
 - hybrid retrieval over embedded paper chunks
+- citation-grounded QA over retrieved chunks
 
-Stage 3B returns evidence chunks only. Stage 3B-Eval-lite measures retrieval only. Neither stage implements LLM QA, citation answer generation, Paper Map, Agent, notes, or export.
+Stage 3C generates citation-grounded answers from retrieved chunks. It is not a full Agent, not Paper Map, not notes/export, and not final evaluation.
 
 ## Local Setup
 
@@ -113,6 +114,15 @@ curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/retrieval/search \
   -d '{"query":"What method is used?","top_k":5,"mode":"hybrid"}'
 ```
 
+Ask a grounded question after retrieval is ready:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/qa/ask \
+  -H "Content-Type: application/json" \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token" \
+  -d '{"query":"What method is used?","top_k":5,"retrieval_mode":"hybrid"}'
+```
+
 Local mock embedding flow:
 
 ```bash
@@ -140,6 +150,15 @@ Manual Stage 3B flow:
 3. `POST /api/papers/{paper_id}/embeddings`.
 4. Wait for `paper.embedding_status=ready`.
 5. `POST /api/papers/{paper_id}/retrieval/search`.
+
+Manual Stage 3C local mock QA flow:
+
+1. Upload a PDF.
+2. Wait for `paper.status=ready`.
+3. Enqueue embeddings.
+4. Wait for `paper.embedding_status=ready`.
+5. Optionally call `POST /api/papers/{paper_id}/retrieval/search`.
+6. Call `POST /api/papers/{paper_id}/qa/ask`.
 
 Manual Stage 3B-Eval-lite flow:
 

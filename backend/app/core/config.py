@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     retrieval_candidate_multiplier: int = 4
     retrieval_vector_weight: float = 0.65
     retrieval_lexical_weight: float = 0.35
+    qa_provider: str = "mock"
+    qa_max_context_chunks: int = 5
+    qa_max_context_chars: int = 8000
+    qa_answer_model: str = "gpt-5.5"
+    qa_temperature: float = 0.0
     openai_api_key: SecretStr | None = None
     openai_default_model: str = "gpt-5.5"
     openai_embedding_model: str = "text-embedding-3-small"
@@ -69,13 +74,15 @@ class Settings(BaseSettings):
         "retrieval_default_top_k",
         "retrieval_max_top_k",
         "retrieval_candidate_multiplier",
+        "qa_max_context_chunks",
+        "qa_max_context_chars",
     )
     @classmethod
     def validate_positive_retrieval_ints(cls, value: int) -> int:
-        """Require positive retrieval sizing values."""
+        """Require positive retrieval and QA sizing values."""
 
         if value <= 0:
-            raise ValueError("Retrieval sizing settings must be positive.")
+            raise ValueError("Retrieval and QA sizing settings must be positive.")
         return value
 
     @field_validator("retrieval_vector_weight", "retrieval_lexical_weight")
@@ -85,6 +92,25 @@ class Settings(BaseSettings):
 
         if value < 0:
             raise ValueError("Retrieval weights must be non-negative.")
+        return value
+
+    @field_validator("qa_provider")
+    @classmethod
+    def validate_qa_provider(cls, value: str) -> str:
+        """Require a supported QA provider."""
+
+        normalized = value.strip().lower()
+        if normalized not in {"mock", "openai"}:
+            raise ValueError("QA_PROVIDER must be 'mock' or 'openai'.")
+        return normalized
+
+    @field_validator("qa_temperature")
+    @classmethod
+    def validate_qa_temperature(cls, value: float) -> float:
+        """Require a bounded QA temperature."""
+
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("QA_TEMPERATURE must be between 0 and 1.")
         return value
 
     @model_validator(mode="after")

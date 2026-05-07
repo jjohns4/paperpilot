@@ -1,6 +1,7 @@
 """API schemas for PaperPilot backend."""
 
 from app.schemas.paper import (
+    Citation,
     PaperChunkResponse,
     PaperChunksResponse,
     PaperListResponse,
@@ -9,6 +10,8 @@ from app.schemas.paper import (
     PaperResponse,
     PaperStatus,
     PaperUploadResponse,
+    QAAnswer,
+    QARequest,
     RetrievedChunk,
     RetrievalRequest,
     RetrievalResponse,
@@ -17,12 +20,15 @@ from app.schemas.paper import (
 __all__ = [
     "PaperChunkResponse",
     "PaperChunksResponse",
+    "Citation",
     "PaperListResponse",
     "PaperPageResponse",
     "PaperPagesResponse",
     "PaperResponse",
     "PaperStatus",
     "PaperUploadResponse",
+    "QAAnswer",
+    "QARequest",
     "RetrievedChunk",
     "RetrievalRequest",
     "RetrievalResponse",
