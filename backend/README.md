@@ -1,4 +1,4 @@
-# Backend Retrieval Foundation
+# Backend Retrieval Evaluation Foundation
 
 This directory now contains the protected backend upload, parsing, embedding, and retrieval foundation:
 
@@ -12,7 +12,7 @@ This directory now contains the protected backend upload, parsing, embedding, an
 - embedding provider abstraction and pgvector persistence
 - hybrid retrieval over embedded paper chunks
 
-Stage 3B returns evidence chunks only. It does not implement LLM QA, citation answer generation, Paper Map, Agent, notes, or export.
+Stage 3B returns evidence chunks only. Stage 3B-Eval-lite measures retrieval only. Neither stage implements LLM QA, citation answer generation, Paper Map, Agent, notes, or export.
 
 ## Local Setup
 
@@ -140,6 +140,32 @@ Manual Stage 3B flow:
 3. `POST /api/papers/{paper_id}/embeddings`.
 4. Wait for `paper.embedding_status=ready`.
 5. `POST /api/papers/{paper_id}/retrieval/search`.
+
+Manual Stage 3B-Eval-lite flow:
+
+1. Upload a PDF.
+2. Wait for `paper.status=ready`.
+3. Enqueue embeddings.
+4. Wait for `paper.embedding_status=ready`.
+5. Prepare `../eval/retrieval_questions.json`.
+6. Run:
+
+```bash
+python scripts/eval_retrieval.py \
+  --paper-id <paper_id> \
+  --questions ../eval/retrieval_questions.json \
+  --output ../eval/results/retrieval_metrics.json \
+  --modes hybrid,vector,lexical \
+  --top-k 5
+```
+
+Notes:
+
+- Stage 3B-Eval-lite measures retrieval only.
+- It does not measure answer quality or hallucination.
+- Generated metrics depend on the provided question set.
+- The current `chunk_recall_at_k` metric is question-level: it counts a hit when any returned `chunk_index` matches a labeled gold chunk for that question.
+- It is not a full multi-label recall over all relevant chunks.
 
 ## Governing Docs
 
