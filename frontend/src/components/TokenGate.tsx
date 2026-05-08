@@ -17,11 +17,9 @@ export function TokenGate({
     return (
       <main className="gate-shell">
         <section className="gate-card">
-          <p className="eyebrow">Preparing workspace</p>
-          <h1>AI Reading Workspace for Academic PDFs</h1>
-          <p className="support-copy">
-            Loading the local private beta access state for this browser.
-          </p>
+          <p className="eyebrow">正在进入工作台</p>
+          <h1>PaperPilot</h1>
+          <p className="support-copy">正在读取本地访问状态。</p>
         </section>
       </main>
     );
@@ -30,40 +28,38 @@ export function TokenGate({
   return (
     <main className="gate-shell">
       <section className="gate-card">
-        <p className="eyebrow">Private beta access</p>
-        <h1>AI Reading Workspace for Academic PDFs</h1>
+        <h1>PaperPilot</h1>
+        <p className="gate-subtitle">论文阅读工作台</p>
         <p className="support-copy">
-          PaperPilot is a private beta reading workspace for academic PDFs.
-          This gate is not full authentication. It stores a beta access token
-          locally so the app can call protected paper APIs.
+          输入访问令牌后即可上传论文、查看解析内容、提问并生成论文地图。
         </p>
         <form className="gate-form" onSubmit={onSubmit}>
           <label className="field">
-            <span>Beta access token</span>
+            <span>访问令牌</span>
             <input
               type="password"
               value={tokenInput}
               onChange={(event) => onTokenInputChange(event.target.value)}
-              placeholder="Enter PAPERPILOT_ACCESS_TOKEN"
+              placeholder="输入 PAPERPILOT_ACCESS_TOKEN"
             />
           </label>
           <button type="submit" className="primary-action">
-            Enter private beta
+            进入工作台
           </button>
         </form>
         {errorMessage ? <p className="banner error">{errorMessage}</p> : null}
         <div className="gate-signals">
           <div>
-            <strong>Current stage</strong>
-            <p>Protected upload, parsing, pages, and chunks preview.</p>
+            <strong>上传论文</strong>
+            <p>支持 PDF 上传与论文库管理。</p>
           </div>
           <div>
-            <strong>Data boundary</strong>
-            <p>Do not upload sensitive or private documents.</p>
+            <strong>AI 提问</strong>
+            <p>基于当前论文进行引用式回答。</p>
           </div>
           <div>
-            <strong>Road ahead</strong>
-            <p>Citation-grounded QA comes after retrieval and answer grounding.</p>
+            <strong>论文地图</strong>
+            <p>生成结构化阅读指引。</p>
           </div>
         </div>
       </section>

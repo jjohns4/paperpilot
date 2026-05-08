@@ -15,36 +15,27 @@ export function PagesPreview({
   const previewPages = pages.slice(0, PAGE_PREVIEW_LIMIT);
 
   return (
-    <section className="preview-card">
+    <section className="surface-card content-section-card">
       <div className="preview-card-header">
-        <div>
-          <p className="section-kicker">Pages preview</p>
-          <h3>{pages.length} parsed pages</h3>
-        </div>
-        <span className="chip muted">
-          {isLoadingContent ? "loading" : `${previewPages.length} shown`}
-        </span>
+        <h3>页面预览</h3>
+        <span className="chip muted">{`${pages.length} 页`}</span>
       </div>
       {isLoadingContent ? (
-        <p className="preview-empty">
-          Loading page text previews from the protected parsing API.
-        </p>
+        <p className="preview-empty">正在加载页面内容...</p>
       ) : previewPages.length > 0 ? (
         <div className="preview-list">
           {previewPages.map((page) => (
             <article key={page.id} className="preview-entry">
               <div className="preview-meta-line">
-                <strong>Page {page.page_number}</strong>
-                <span>{page.char_count} chars</span>
+                <strong>第 {page.page_number} 页</strong>
+                <span>{page.char_count} 字</span>
               </div>
-              <p>{truncatePreview(page.text, 320) || "No extractable text."}</p>
+              <p>{truncatePreview(page.text, 320) || "暂无可提取文本。"}</p>
             </article>
           ))}
         </div>
       ) : (
-        <p className="preview-empty">
-          No parsed page text is available for preview yet.
-        </p>
+        <p className="preview-empty">暂无页面内容。</p>
       )}
     </section>
   );

@@ -1,7 +1,15 @@
 import { ChunksPreview } from "@/components/ChunksPreview";
 import { PagesPreview } from "@/components/PagesPreview";
-import { PaperStatusBadge } from "@/components/PaperStatusBadge";
-import { formatFileSize, formatTimestamp } from "@/lib/format";
+import {
+  PaperStatusBadge,
+  formatPaperStatusLabel,
+} from "@/components/PaperStatusBadge";
+import {
+  formatEmbeddingStatusLabel,
+  formatFileSize,
+  formatTimestamp,
+  getPaperDisplayTitle,
+} from "@/lib/format";
 import type { Paper, PaperChunk, PaperPage } from "@/lib/types";
 
 type PaperWorkspaceProps = {
@@ -11,7 +19,63 @@ type PaperWorkspaceProps = {
   contentErrorMessage: string | null;
   paperPages: PaperPage[];
   paperChunks: PaperChunk[];
+  hasLibraryPapers: boolean;
+  onUploadClick: () => void;
 };
+
+function getWorkspaceStatusCopy(paper: Paper): {
+  title: string;
+  message: string;
+  tone: "default" | "progress" | "error" | "ready";
+} {
+  if (paper.status === "parsing") {
+    return {
+      title: "正在解析论文",
+      message: "正在提取页面与段落内容。",
+      tone: "progress",
+    };
+  }
+
+  if (paper.status === "failed") {
+    return {
+      title: "论文解析失败",
+      message: paper.error_message || "当前论文暂时无法完成解析。",
+      tone: "error",
+    };
+  }
+
+  if (paper.embedding_status === "embedding") {
+    return {
+      title: "正在准备 AI 检索",
+      message: "论文已解析，正在准备提问与论文地图所需的检索能力。",
+      tone: "progress",
+    };
+  }
+
+  if (paper.embedding_status === "failed") {
+    return {
+      title: "AI 检索准备失败",
+      message:
+        paper.embedding_error_message ||
+        "请重新准备 AI 检索后再使用提问与论文地图。",
+      tone: "error",
+    };
+  }
+
+  if (paper.embedding_status === "ready") {
+    return {
+      title: "AI 就绪",
+      message: "现在可以提问，也可以生成论文地图。",
+      tone: "ready",
+    };
+  }
+
+  return {
+    title: "论文已解析",
+    message: "可先查看解析内容，再准备 AI 检索。",
+    tone: "default",
+  };
+}
 
 export function PaperWorkspace({
   selectedPaper,
@@ -20,133 +84,113 @@ export function PaperWorkspace({
   contentErrorMessage,
   paperPages,
   paperChunks,
+  hasLibraryPapers,
+  onUploadClick,
 }: PaperWorkspaceProps) {
+  const workspaceStatus = selectedPaper ? getWorkspaceStatusCopy(selectedPaper) : null;
+  const showReadingContent = selectedPaper?.status === "ready";
+  const showReaderPlaceholder = selectedPaper?.status === "ready";
+
   return (
-    <section className="workspace-panel viewer-panel">
-      <div className="panel-heading">
+    <section className="workspace-panel center-panel">
+      <div className="workspace-section-heading sticky-section-heading">
         <div>
-          <p className="section-kicker">Center panel</p>
-          <h2>Parsing and content preview</h2>
+          <h2>{selectedPaper ? getPaperDisplayTitle(selectedPaper) : "未选择论文"}</h2>
         </div>
         <span className="chip">
           {isLoadingPaper
-            ? "loading paper"
+            ? "加载中"
             : selectedPaper
-              ? selectedPaper.status
-              : "no paper"}
+              ? formatPaperStatusLabel(selectedPaper.status)
+              : "未选择"}
         </span>
       </div>
 
-      {selectedPaper ? (
-        <div className="paper-detail-grid">
-          <div className="paper-summary-card">
-            <div className="paper-summary-header">
+      {!selectedPaper ? (
+        <div className="empty-state-card roomy-card onboarding-empty-state">
+          <h3>上传或选择论文</h3>
+          <p>上传 PDF 后，可查看解析内容、提问并生成论文地图。</p>
+          <div className="empty-state-actions">
+            <button type="button" className="primary-action" onClick={onUploadClick}>
+              上传 PDF
+            </button>
+            <p className="empty-state-support">
+              {hasLibraryPapers ? "或从左侧论文库选择一篇论文。" : "左侧论文库为空。"}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="workspace-stack">
+          <section className="surface-card paper-overview-card">
+            <div className="paper-overview-header">
               <div>
-                <p className="section-kicker">Selected paper</p>
-                <h3>{selectedPaper.original_filename}</h3>
+                <h3>{getPaperDisplayTitle(selectedPaper)}</h3>
+                <p className="paper-subtitle">{selectedPaper.original_filename}</p>
               </div>
               <PaperStatusBadge status={selectedPaper.status} />
             </div>
-            <div className="paper-summary-grid">
+
+            <div className="paper-meta-grid">
               <div>
-                <span>File size</span>
-                <strong>{formatFileSize(selectedPaper.file_size_bytes)}</strong>
-              </div>
-              <div>
-                <span>Uploaded</span>
+                <span>上传时间</span>
                 <strong>{formatTimestamp(selectedPaper.created_at)}</strong>
               </div>
               <div>
-                <span>Pages parsed</span>
-                <strong>
-                  {selectedPaper.status === "ready" ? paperPages.length : "Pending"}
-                </strong>
+                <span>文件大小</span>
+                <strong>{formatFileSize(selectedPaper.file_size_bytes)}</strong>
               </div>
               <div>
-                <span>Chunks available</span>
+                <span>AI 检索</span>
+                <strong>{formatEmbeddingStatusLabel(selectedPaper.embedding_status)}</strong>
+              </div>
+              <div>
+                <span>解析内容</span>
                 <strong>
-                  {selectedPaper.status === "ready" ? paperChunks.length : "Pending"}
+                  {selectedPaper.status === "ready"
+                    ? `${paperPages.length} 页 · ${paperChunks.length} 段`
+                    : "准备中"}
                 </strong>
               </div>
             </div>
-          </div>
+          </section>
 
-          {selectedPaper.status === "parsing" ? (
-            <div className="status-card status-parsing-card">
-              <strong>Parsing in progress</strong>
-              <p>
-                PaperPilot is polling the backend every 2 seconds for this paper.
-                Pages and chunks will appear here as soon as the worker finishes
-                parsing.
-              </p>
-            </div>
-          ) : null}
-
-          {selectedPaper.status === "failed" ? (
-            <div className="status-card status-failed-card">
-              <strong>Parsing failed</strong>
-              <p>{selectedPaper.error_message || "The backend reported a parsing failure."}</p>
-            </div>
+          {workspaceStatus ? (
+            <section
+              className={`status-banner status-banner-${workspaceStatus.tone}`}
+            >
+              <div>
+                <h3>{workspaceStatus.title}</h3>
+                <p>{workspaceStatus.message}</p>
+              </div>
+            </section>
           ) : null}
 
           {contentErrorMessage ? (
-            <div className="status-card status-failed-card">
-              <strong>Content preview unavailable</strong>
-              <p>{contentErrorMessage}</p>
-            </div>
+            <section className="status-banner status-banner-error">
+              <div>
+                <h3>解析内容暂不可用</h3>
+                <p>{contentErrorMessage}</p>
+              </div>
+            </section>
           ) : null}
 
-          <div className="metadata-card">
-            <p className="section-kicker">Paper metadata</p>
-            <dl className="metadata-list">
-              <div>
-                <dt>Status</dt>
-                <dd>{selectedPaper.status}</dd>
+          {showReaderPlaceholder ? (
+            <section className="surface-card reader-placeholder-card">
+              <div className="reader-placeholder-copy">
+                <h3>论文内容</h3>
               </div>
-              <div>
-                <dt>Content type</dt>
-                <dd>{selectedPaper.content_type}</dd>
+              <p>当前版本先展示解析后的页面与段落内容。</p>
+              <div className="reader-placeholder-lines" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+                <span />
               </div>
-              <div>
-                <dt>Current stage</dt>
-                <dd>Protected upload, parsing, pages, and chunks preview only.</dd>
-              </div>
-            </dl>
-            <details className="debug-card">
-              <summary>Developer details</summary>
-              <div className="debug-content">
-                <div>
-                  <p className="section-kicker">Paper ID</p>
-                  <code>{selectedPaper.id}</code>
-                </div>
-                <div>
-                  <p className="section-kicker">Storage path</p>
-                  <code>{selectedPaper.storage_path}</code>
-                </div>
-              </div>
-            </details>
-          </div>
+            </section>
+          ) : null}
 
-          <div className="viewer-placeholder">
-            <div className="viewer-page">
-              <p className="section-kicker">PDF area placeholder</p>
-              <h3>{selectedPaper.original_filename}</h3>
-              <p>
-                Real PDF rendering is still deferred. This reserved area will later
-                show the PDF, page navigation, and citation targets.
-              </p>
-              <div className="page-lines">
-                <span />
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
-            </div>
-          </div>
-
-          {selectedPaper.status === "ready" ? (
-            <div className="content-preview-grid">
+          {showReadingContent ? (
+            <div className="content-preview-stack">
               <PagesPreview
                 pages={paperPages}
                 isLoadingContent={isLoadingContent}
@@ -157,15 +201,6 @@ export function PaperWorkspace({
               />
             </div>
           ) : null}
-        </div>
-      ) : (
-        <div className="empty-card tall">
-          <strong>No paper selected</strong>
-          <p>
-            Choose a paper from the library after upload. This center panel shows
-            real parsing status now, and it will later host the PDF reader, page
-            navigation, and citation targets.
-          </p>
         </div>
       )}
     </section>

@@ -1,5 +1,12 @@
-import { PaperStatusBadge } from "@/components/PaperStatusBadge";
-import { formatFileSize, formatTimestamp } from "@/lib/format";
+import {
+  PaperStatusBadge,
+} from "@/components/PaperStatusBadge";
+import {
+  formatEmbeddingStatusLabel,
+  formatFileSize,
+  formatTimestamp,
+  getPaperDisplayTitle,
+} from "@/lib/format";
 import type { Paper } from "@/lib/types";
 
 type PaperListProps = {
@@ -8,17 +15,14 @@ type PaperListProps = {
   onSelectPaper: (paperId: string) => void;
 };
 
-function getLibrarySignal(status: Paper["status"]): string {
-  if (status === "ready") {
-    return "pages/chunks ready";
+function getLibrarySignal(paper: Paper): string {
+  if (paper.status === "parsing") {
+    return "正在解析";
   }
-  if (status === "parsing") {
-    return "parsing in background";
+  if (paper.status === "failed") {
+    return "需处理";
   }
-  if (status === "failed") {
-    return "parse failed";
-  }
-  return "upload stored";
+  return formatEmbeddingStatusLabel(paper.embedding_status);
 }
 
 export function PaperList({
@@ -27,7 +31,7 @@ export function PaperList({
   onSelectPaper,
 }: PaperListProps) {
   return (
-    <div className="library-list">
+    <div className="library-list" role="list">
       {papers.map((paper) => (
         <button
           key={paper.id}
@@ -38,14 +42,17 @@ export function PaperList({
           onClick={() => onSelectPaper(paper.id)}
         >
           <div className="library-card-header">
-            <strong>{paper.original_filename}</strong>
+            <strong>{getPaperDisplayTitle(paper)}</strong>
             <PaperStatusBadge status={paper.status} compact />
           </div>
+          <p className="library-filename">{paper.original_filename}</p>
           <div className="library-meta">
-            <span>{formatTimestamp(paper.created_at)}</span>
             <span>{formatFileSize(paper.file_size_bytes)}</span>
+            <span>{formatTimestamp(paper.created_at)}</span>
+          </div>
+          <div className="library-footer">
             <span className="library-preview-signal">
-              {getLibrarySignal(paper.status)}
+              {getLibrarySignal(paper)}
             </span>
           </div>
         </button>

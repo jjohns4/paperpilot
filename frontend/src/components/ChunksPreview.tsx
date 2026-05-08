@@ -15,42 +15,35 @@ export function ChunksPreview({
   const previewChunks = chunks.slice(0, CHUNK_PREVIEW_LIMIT);
 
   return (
-    <section className="preview-card">
+    <section className="surface-card content-section-card">
       <div className="preview-card-header">
-        <div>
-          <p className="section-kicker">Chunks preview</p>
-          <h3>{chunks.length} stored chunks</h3>
-        </div>
-        <span className="chip muted">
-          {isLoadingContent ? "loading" : `${previewChunks.length} shown`}
-        </span>
+        <h3>段落预览</h3>
+        <span className="chip muted">{`${chunks.length} 段`}</span>
       </div>
       {isLoadingContent ? (
-        <p className="preview-empty">
-          Loading page-aware chunk previews from the protected parsing API.
-        </p>
+        <p className="preview-empty">正在加载段落内容...</p>
       ) : previewChunks.length > 0 ? (
         <div className="preview-list">
           {previewChunks.map((chunk) => (
             <article key={chunk.id} className="preview-entry">
               <div className="preview-meta-line chunk-meta-line">
-                <strong>Chunk {chunk.chunk_index}</strong>
-                <span>
-                  pages {chunk.page_start}-{chunk.page_end}
-                </span>
+                <strong>
+                  {chunk.page_start === chunk.page_end
+                    ? `第 ${chunk.page_start} 页`
+                    : `第 ${chunk.page_start}-${chunk.page_end} 页`}
+                </strong>
+                <span>段落 {chunk.chunk_index + 1}</span>
               </div>
               <div className="chunk-submeta">
-                <span>{chunk.section || "No section heuristic"}</span>
-                <span>{chunk.char_count} chars</span>
+                <span>{chunk.section || "未识别章节"}</span>
+                <span>{chunk.char_count} 字</span>
               </div>
-              <p>{truncatePreview(chunk.text, 340) || "No chunk text available."}</p>
+              <p>{truncatePreview(chunk.text, 340) || "暂无段落内容。"}</p>
             </article>
           ))}
         </div>
       ) : (
-        <p className="preview-empty">
-          No stored chunks are available for preview yet.
-        </p>
+        <p className="preview-empty">暂无段落内容。</p>
       )}
     </section>
   );

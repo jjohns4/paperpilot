@@ -5,8 +5,17 @@ type PaperStatusBadgeProps = {
   compact?: boolean;
 };
 
-function formatStatusLabel(status: PaperStatus): string {
-  return `${status.charAt(0).toUpperCase()}${status.slice(1)}`;
+export function formatPaperStatusLabel(status: PaperStatus): string {
+  if (status === "parsing") {
+    return "正在解析";
+  }
+  if (status === "failed") {
+    return "解析失败";
+  }
+  if (status === "uploaded") {
+    return "已上传";
+  }
+  return "已就绪";
 }
 
 export function PaperStatusBadge({
@@ -17,7 +26,7 @@ export function PaperStatusBadge({
     <span
       className={`status-pill status-${status}${compact ? " compact-pill" : ""}`}
     >
-      {formatStatusLabel(status)}
+      {formatPaperStatusLabel(status)}
     </span>
   );
 }

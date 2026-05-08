@@ -4,6 +4,9 @@ import { ErrorAlert } from "@/components/ErrorAlert";
 
 type AppShellProps = {
   onChangeToken: () => void;
+  selectedPaperTitle: string | null;
+  workspaceStatus: string;
+  showRightSidebar?: boolean;
   errorMessage: string | null;
   successMessage: string | null;
   leftSidebar: ReactNode;
@@ -13,6 +16,9 @@ type AppShellProps = {
 
 export function AppShell({
   onChangeToken,
+  selectedPaperTitle,
+  workspaceStatus,
+  showRightSidebar = true,
   errorMessage,
   successMessage,
   leftSidebar,
@@ -22,56 +28,36 @@ export function AppShell({
   return (
     <main className="workspace-page">
       <header className="topbar">
-        <div>
-          <p className="eyebrow">PaperPilot Stage 4B</p>
-          <h1>AI Reading Workspace for Academic PDFs</h1>
+        <div className="topbar-brand">
+          <h1>PaperPilot</h1>
+          <p className="topbar-subtitle">论文阅读工作台</p>
         </div>
+
+        <div className="topbar-context">
+          <p className="topbar-context-label">当前论文</p>
+          <p className="topbar-paper-title">{selectedPaperTitle ?? "未选择论文"}</p>
+        </div>
+
         <div className="topbar-actions">
-          <span className="chip accent">Private beta token saved locally</span>
+          {workspaceStatus ? (
+            <span className="workspace-status-indicator">
+              <span className="status-dot" aria-hidden="true" />
+              {workspaceStatus}
+            </span>
+          ) : null}
           <button type="button" className="token-action" onClick={onChangeToken}>
-            Change token
+            切换访问令牌
           </button>
         </div>
       </header>
 
-      <section className="beta-notice">
-        <div>
-          <strong>Private beta notice</strong>
-          <p>
-            This stage supports protected upload, parsing, UI-triggered AI
-            search preparation, pages and chunks preview, citation-grounded
-            QA in the Ask tab, and a real Paper Map tab backed by the backend
-            bounded reading workflow. It is still a private beta access gate,
-            not full authentication.
-          </p>
-        </div>
-        <div>
-          <strong>Document caution</strong>
-          <p>
-            Do not upload sensitive documents. Private beta storage and access
-            remain intentionally simple, and notes plus export still come later.
-          </p>
-        </div>
-      </section>
-
       <ErrorAlert message={errorMessage} />
       <ErrorAlert message={successMessage} variant="success" />
 
-      <section className="flow-strip" aria-label="Product flow">
-        <p className="section-kicker">Fixed product flow</p>
-        <div className="flow-line">
-          <span className="flow-step">Upload PDF</span>
-          <span className="flow-step">Paper Map</span>
-          <span className="flow-step">Grounded QA</span>
-          <span className="flow-step">Notes</span>
-          <span className="flow-step">Markdown Export</span>
-        </div>
-      </section>
-
-      <section className="workspace-grid">
+      <section className={showRightSidebar ? "workspace-grid" : "workspace-grid no-right-rail"}>
         {leftSidebar}
         {centerPanel}
-        {rightSidebar}
+        {showRightSidebar ? rightSidebar : null}
       </section>
     </main>
   );

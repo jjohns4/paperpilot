@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
 
+import { formatPaperStatusLabel } from "@/components/PaperStatusBadge";
 import type { PaperStatus } from "@/lib/types";
 
 type UploadPanelProps = {
@@ -16,42 +17,34 @@ export function UploadPanel({
   onFileChange,
 }: UploadPanelProps) {
   return (
-    <>
-      <div className="panel-heading">
-        <div>
-          <p className="section-kicker">Upload entry</p>
-          <h2>Protected paper intake</h2>
-        </div>
+    <section className="upload-toolbar">
+      <div className="upload-toolbar-meta">
+        <strong>上传</strong>
         <span className="chip">
-          {isUploading ? "uploading" : selectedPaperStatus || "ready"}
+          {isUploading
+            ? "上传中"
+            : selectedPaperStatus
+              ? formatPaperStatusLabel(selectedPaperStatus)
+              : "可上传"}
         </span>
       </div>
 
-      <div className="upload-box">
-        <p>
-          Stage 2C keeps the real Stage 2B flow: protected upload, background
-          parsing, and library-backed pages/chunks preview. Citation-grounded QA
-          comes later.
-        </p>
-        <p className="upload-support">
-          Accepted file type: <strong>.pdf</strong>
-        </p>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pdf,application/pdf"
-          className="hidden-input"
-          onChange={onFileChange}
-        />
-        <button
-          type="button"
-          className="primary-action"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={isUploading}
-        >
-          {isUploading ? "Uploading PDF..." : "Upload PDF"}
-        </button>
-      </div>
-    </>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        className="hidden-input"
+        onChange={onFileChange}
+      />
+
+      <button
+        type="button"
+        className="primary-action full-width"
+        onClick={() => fileInputRef.current?.click()}
+        disabled={isUploading}
+      >
+        {isUploading ? "正在上传 PDF..." : "上传 PDF"}
+      </button>
+    </section>
   );
 }

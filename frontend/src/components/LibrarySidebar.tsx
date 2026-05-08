@@ -31,6 +31,18 @@ export function LibrarySidebar({
 }: LibrarySidebarProps) {
   return (
     <aside className="workspace-panel left-rail">
+      <div className="sidebar-header">
+        <h2>我的论文</h2>
+        <button
+          type="button"
+          className="secondary-action compact"
+          onClick={onRefreshLibrary}
+          disabled={isLoadingLibrary}
+        >
+          {isRefreshingLibrary ? "刷新中..." : "刷新"}
+        </button>
+      </div>
+
       <UploadPanel
         fileInputRef={fileInputRef}
         isUploading={isUploading}
@@ -39,40 +51,18 @@ export function LibrarySidebar({
       />
 
       <div className="panel-heading library-heading">
-        <div>
-          <p className="section-kicker">Paper library</p>
-          <h2>Protected papers from the backend</h2>
-        </div>
-        <div className="library-actions">
-          <span className="chip muted">
-            {isLoadingLibrary ? "loading" : `${papers.length} papers`}
-          </span>
-          <button
-            type="button"
-            className="secondary-action compact"
-            onClick={onRefreshLibrary}
-            disabled={isLoadingLibrary}
-          >
-            {isRefreshingLibrary ? "Refreshing..." : "Refresh library"}
-          </button>
-        </div>
+        <h2>论文库</h2>
+        <span className="chip muted">
+          {isLoadingLibrary ? "加载中" : `${papers.length} 篇`}
+        </span>
       </div>
 
       {isLoadingLibrary ? (
-        <div className="empty-card">
-          <strong>Loading library</strong>
-          <p>Protected paper records are being loaded from `/api/papers`.</p>
-        </div>
+        <p className="sidebar-empty-note">正在加载论文列表...</p>
       ) : null}
 
       {!isLoadingLibrary && papers.length === 0 ? (
-        <div className="empty-card">
-          <strong>Empty library</strong>
-          <p>
-            Upload the first academic PDF to create a real parsing candidate in
-            the private beta library.
-          </p>
-        </div>
+        <p className="sidebar-empty-note">暂无论文，先上传一篇 PDF。</p>
       ) : null}
 
       <PaperList

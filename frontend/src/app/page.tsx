@@ -19,6 +19,10 @@ import {
   listPapers,
   uploadPaper,
 } from "@/lib/api";
+import {
+  formatEmbeddingStatusLabel,
+  getPaperDisplayTitle,
+} from "@/lib/format";
 import type {
   Paper,
   PaperChunk,
@@ -34,18 +38,26 @@ const POLL_INTERVAL_MS = 2000;
 function getUserErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiClientError) {
     if (error.code === "invalid_beta_access_token") {
-      return "Your beta access token was rejected. Please change token and try again.";
+      return "访问令牌无效，请重新输入后再试。";
     }
     if (error.code === "database_unavailable") {
-      return "Backend data services are unavailable. Please check service availability and try again.";
+      return "后端数据服务暂不可用，请稍后再试。";
     }
     if (error.code === "beta_access_not_configured") {
-      return "Private beta access is not configured on the backend.";
+      return "后端尚未配置访问令牌。";
     }
-    return error.message;
+    return fallback;
   }
   if (error instanceof Error) {
-    return error.message;
+    const normalized = error.message.toLowerCase();
+    if (
+      normalized.includes("failed to fetch") ||
+      normalized.includes("networkerror") ||
+      normalized.includes("network error")
+    ) {
+      return "无法连接后端服务，请确认 PaperPilot API 已启动。";
+    }
+    return fallback;
   }
   return fallback;
 }
@@ -224,7 +236,7 @@ export default function HomePage() {
         setPaperPages([]);
         setPaperChunks([]);
         setContentErrorMessage(
-          getUserErrorMessage(error, "Failed to load parsed pages and chunks."),
+          getUserErrorMessage(error, "加载页面与段落预览失败。"),
         );
       } finally {
         if (selectedPaperIdRef.current === paperId) {
@@ -263,7 +275,7 @@ export default function HomePage() {
         setPaperPages([]);
         setPaperChunks([]);
         setContentErrorMessage(null);
-        setErrorMessage(getUserErrorMessage(error, "Failed to load paper details."));
+        setErrorMessage(getUserErrorMessage(error, "加载论文详情失败。"));
       } finally {
         if (selectedPaperIdRef.current === paperId) {
           setIsLoadingPaper(false);
@@ -316,7 +328,7 @@ export default function HomePage() {
         setPaperMap(null);
         setPaperMapNotGenerated(false);
         setPaperMapErrorMessage(
-          getUserErrorMessage(error, "Failed to load the stored Paper Map."),
+          getUserErrorMessage(error, "加载论文地图失败。"),
         );
       } finally {
         if (
@@ -367,7 +379,7 @@ export default function HomePage() {
         setSelectedPaper(null);
         setActivePaperId(null);
         clearParsedContent();
-        setErrorMessage(getUserErrorMessage(error, "Failed to load papers."));
+        setErrorMessage(getUserErrorMessage(error, "加载论文列表失败。"));
       } finally {
         setIsLoadingLibrary(false);
         setIsRefreshingLibrary(false);
@@ -428,7 +440,7 @@ export default function HomePage() {
 
         const message = getUserErrorMessage(
           error,
-          "Failed to refresh parsing status.",
+          "刷新论文状态失败。",
         );
         setErrorMessage(message);
       } finally {
@@ -493,14 +505,14 @@ export default function HomePage() {
     const cleanedToken = tokenInput.trim();
 
     if (!cleanedToken) {
-      setErrorMessage("Enter the private beta access token to continue.");
+      setErrorMessage("请输入访问令牌后继续。");
       return;
     }
 
     window.localStorage.setItem(TOKEN_STORAGE_KEY, cleanedToken);
     setToken(cleanedToken);
     setErrorMessage(null);
-    setSuccessMessage("Private beta token stored locally in this browser.");
+    setSuccessMessage("访问令牌已保存在当前浏览器。");
   }
 
   function handleResetToken() {
@@ -539,7 +551,7 @@ export default function HomePage() {
     setSuccessMessage(null);
 
     if (!isPdfUploadCandidate(file)) {
-      setErrorMessage("Only PDF files can be uploaded in this stage.");
+      setErrorMessage("当前仅支持上传 PDF 文件。");
       event.target.value = "";
       return;
     }
@@ -555,12 +567,12 @@ export default function HomePage() {
       setErrorMessage(null);
       setSuccessMessage(
         response.paper.status === "parsing"
-          ? `Uploaded ${response.paper.original_filename}. Parsing has started in the background.`
-          : `Uploaded ${response.paper.original_filename}. The file is stored, but parsing is not running yet.`,
+          ? `已上传 ${response.paper.original_filename}，正在后台解析。`
+          : `已上传 ${response.paper.original_filename}。`,
       );
       await loadPapers(token, response.paper.id);
     } catch (error) {
-      setErrorMessage(getUserErrorMessage(error, "Upload failed."));
+      setErrorMessage(getUserErrorMessage(error, "上传失败。"));
     } finally {
       setIsUploading(false);
       event.target.value = "";
@@ -619,7 +631,7 @@ export default function HomePage() {
       setSelectedPaper(updatedPaper);
       syncPaperIntoLibrary(updatedPaper);
       setSuccessMessage(
-        `Preparing AI search for ${updatedPaper.original_filename}. Ask opens when embeddings are ready.`,
+        `正在为 ${updatedPaper.original_filename} 准备 AI 检索。`,
       );
     } catch (error) {
       if (
@@ -631,7 +643,7 @@ export default function HomePage() {
       }
 
       setErrorMessage(
-        getUserErrorMessage(error, "Failed to prepare AI search for this paper."),
+        getUserErrorMessage(error, "准备 AI 检索失败。"),
       );
     } finally {
       if (
@@ -651,7 +663,7 @@ export default function HomePage() {
 
     if (selectedPaper.embedding_status !== "ready") {
       setPaperMapErrorMessage(
-        "AI search needs to be ready before Paper Map can be generated.",
+        "AI 检索准备完成后才可生成论文地图。",
       );
       return;
     }
@@ -680,8 +692,8 @@ export default function HomePage() {
       setPaperMap(response);
       setSuccessMessage(
         response.status === "generated"
-          ? "Paper Map generated from bounded retrieved evidence."
-          : "Paper Map generation finished with an evidence-insufficient failed state.",
+          ? "论文地图已生成。"
+          : "论文地图生成失败，当前证据不足。",
       );
     } catch (error) {
       if (
@@ -693,7 +705,7 @@ export default function HomePage() {
       }
 
       setPaperMapErrorMessage(
-        getUserErrorMessage(error, "Failed to generate the Paper Map."),
+        getUserErrorMessage(error, "生成论文地图失败。"),
       );
     } finally {
       if (
@@ -726,71 +738,71 @@ export default function HomePage() {
 
   function getAskDisabledReason(): string | null {
     if (!token) {
-      return "Enter the private beta token to use Ask.";
+      return "请先输入访问令牌。";
     }
     if (!selectedPaper) {
-      return "Select a paper to start citation-grounded Ask.";
+      return "请先选择论文。";
     }
     if (selectedPaper.status === "parsing") {
-      return "This PDF is still being parsed. Ask opens after parsing finishes.";
+      return "论文仍在解析，完成后可提问。";
     }
     if (selectedPaper.status === "failed") {
       return (
         selectedPaper.error_message ||
-        "Parsing failed for this paper. Ask requires a successfully parsed paper."
+        "论文解析失败，暂时无法提问。"
       );
     }
     if (selectedPaper.status !== "ready") {
-      return "This paper is not ready for grounded QA yet.";
+      return "当前论文暂不可提问。";
     }
     if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
-      return "AI search is being prepared. Ask opens when embeddings finish.";
+      return "正在准备 AI 检索，完成后可提问。";
     }
     if (selectedPaper.embedding_status === "failed") {
       return (
         selectedPaper.embedding_error_message ||
-        "AI search preparation failed. Retry embeddings before asking this paper."
+        "AI 检索准备失败，请重新准备后再提问。"
       );
     }
     if (selectedPaper.embedding_status !== "ready") {
-      return "Generate embeddings to prepare AI search before asking this paper.";
+      return "请先准备 AI 检索。";
     }
     if (!qaQuestion.trim()) {
-      return "Enter a question to ask the selected paper.";
+      return "请输入问题。";
     }
     return null;
   }
 
   function getPaperMapDisabledReason(): string | null {
     if (!token) {
-      return "Enter the private beta token to use Paper Map.";
+      return "请先输入访问令牌。";
     }
     if (!selectedPaper) {
-      return "Select a paper to load or generate a Paper Map.";
+      return "请先选择论文。";
     }
     if (selectedPaper.status === "parsing") {
-      return "This PDF is still being parsed. Paper Map needs parsed text first.";
+      return "论文仍在解析，完成后可生成论文地图。";
     }
     if (selectedPaper.status === "failed") {
       return (
         selectedPaper.error_message ||
-        "Parsing failed for this paper. Paper Map requires a successfully parsed paper."
+        "论文解析失败，暂时无法生成论文地图。"
       );
     }
     if (selectedPaper.status !== "ready") {
-      return "This paper is not ready for Paper Map generation yet.";
+      return "当前论文暂不可生成论文地图。";
     }
     if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
-      return "AI search is being prepared. Paper Map opens when embeddings finish.";
+      return "正在准备 AI 检索，完成后可生成论文地图。";
     }
     if (selectedPaper.embedding_status === "failed") {
       return (
         selectedPaper.embedding_error_message ||
-        "AI search preparation failed. Retry embeddings before generating a Paper Map."
+        "AI 检索准备失败，请重新准备后再生成论文地图。"
       );
     }
     if (selectedPaper.embedding_status !== "ready") {
-      return "AI search needs to be ready before Paper Map can be generated.";
+      return "AI 检索准备完成后才可生成论文地图。";
     }
     return null;
   }
@@ -803,9 +815,8 @@ export default function HomePage() {
   } {
     if (!token) {
       return {
-        title: "Private beta access required",
-        message:
-          "Enter the private beta token to unlock paper upload, AI search preparation, and Ask.",
+        title: "需要访问令牌",
+        message: "输入访问令牌后即可使用上传、提问与论文地图。",
         tone: "default",
         canGenerateEmbeddings: false,
       };
@@ -813,9 +824,8 @@ export default function HomePage() {
 
     if (!selectedPaper) {
       return {
-        title: "Select a paper",
-        message:
-          "Choose a paper from the library to inspect parsing status, prepare AI search, and ask grounded questions.",
+        title: "请先选择论文",
+        message: "从左侧论文库选择一篇论文。",
         tone: "default",
         canGenerateEmbeddings: false,
       };
@@ -823,9 +833,8 @@ export default function HomePage() {
 
     if (selectedPaper.status === "parsing") {
       return {
-        title: "Parsing PDF...",
-        message:
-          "PaperPilot is still extracting pages and chunks. Ask opens after parsing finishes.",
+        title: "正在解析论文",
+        message: "解析完成后即可使用 AI 阅读助手。",
         tone: "progress",
         canGenerateEmbeddings: false,
       };
@@ -833,10 +842,10 @@ export default function HomePage() {
 
     if (selectedPaper.status === "failed") {
       return {
-        title: "Parsing failed",
+        title: "论文解析失败",
         message:
           selectedPaper.error_message ||
-          "This paper could not be parsed, so Ask cannot start yet.",
+          "当前论文暂时无法解析。",
         tone: "error",
         canGenerateEmbeddings: false,
       };
@@ -844,8 +853,8 @@ export default function HomePage() {
 
     if (selectedPaper.status !== "ready") {
       return {
-        title: "Paper not ready",
-        message: "This paper is not ready for AI search and grounded QA yet.",
+        title: "论文尚未就绪",
+        message: "请等待论文准备完成。",
         tone: "default",
         canGenerateEmbeddings: false,
       };
@@ -853,9 +862,8 @@ export default function HomePage() {
 
     if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
       return {
-        title: "Preparing AI search...",
-        message:
-          "Embeddings are being generated for this paper. Ask opens as soon as AI search is ready.",
+        title: "正在准备 AI 检索",
+        message: "完成后即可提问并生成论文地图。",
         tone: "progress",
         canGenerateEmbeddings: false,
       };
@@ -863,9 +871,8 @@ export default function HomePage() {
 
     if (selectedPaper.embedding_status === "ready") {
       return {
-        title: "AI search ready",
-        message:
-          "This paper is parsed and embedded. Ask can now return grounded answers, citations, and evidence.",
+        title: "AI 就绪",
+        message: "现在可以开始提问或生成论文地图。",
         tone: "ready",
         canGenerateEmbeddings: false,
       };
@@ -873,181 +880,20 @@ export default function HomePage() {
 
     if (selectedPaper.embedding_status === "failed") {
       return {
-        title: "Embedding failed. Retry.",
+        title: "AI 检索准备失败",
         message:
           selectedPaper.embedding_error_message ||
-          "AI search could not be prepared for this paper. Retry embeddings to enable Ask.",
+          "请重新准备 AI 检索。",
         tone: "error",
         canGenerateEmbeddings: true,
       };
     }
 
     return {
-      title: "Parsed. AI search is not ready yet.",
-      message:
-        "Pages and chunks are available. Generate embeddings to prepare AI search before asking questions.",
+      title: "论文已解析",
+      message: "准备 AI 检索后即可提问与生成论文地图。",
       tone: "default",
       canGenerateEmbeddings: true,
-    };
-  }
-
-  function getPaperMapReadinessState(): {
-    title: string;
-    message: string;
-    tone: "default" | "progress" | "ready" | "error";
-    canGenerateEmbeddings: boolean;
-    canGeneratePaperMap: boolean;
-  } {
-    if (!token) {
-      return {
-        title: "Private beta access required",
-        message:
-          "Enter the private beta token to load or generate a Paper Map.",
-        tone: "default",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (!selectedPaper) {
-      return {
-        title: "Select a paper",
-        message:
-          "Choose a paper from the library to inspect readiness and generate a structured Paper Map.",
-        tone: "default",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (selectedPaper.status === "parsing") {
-      return {
-        title: "Parsing PDF...",
-        message: "Paper Map needs parsed text first. It opens after parsing finishes.",
-        tone: "progress",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (selectedPaper.status === "failed") {
-      return {
-        title: "Parsing failed",
-        message:
-          selectedPaper.error_message ||
-          "This paper could not be parsed, so Paper Map cannot start yet.",
-        tone: "error",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (selectedPaper.status !== "ready") {
-      return {
-        title: "Paper not ready",
-        message: "This paper is not ready for Paper Map generation yet.",
-        tone: "default",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
-      return {
-        title: "Preparing AI search...",
-        message:
-          "AI search is being prepared. Paper Map opens when embeddings are ready.",
-        tone: "progress",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (selectedPaper.embedding_status === "failed") {
-      return {
-        title: "AI search preparation failed",
-        message:
-          selectedPaper.embedding_error_message ||
-          "Paper Map needs AI search to be ready first. Retry embeddings to continue.",
-        tone: "error",
-        canGenerateEmbeddings: true,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (selectedPaper.embedding_status !== "ready") {
-      return {
-        title: "AI search is not ready",
-        message:
-          "Generate embeddings first. Paper Map uses the bounded retrieval foundation over embedded paper evidence.",
-        tone: "default",
-        canGenerateEmbeddings: true,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (isGeneratingPaperMap) {
-      return {
-        title: "Generating Paper Map...",
-        message:
-          "PaperPilot is running fixed retrieval tasks and grounding a structured reading map.",
-        tone: "progress",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (isPaperMapLoading) {
-      return {
-        title: "Loading stored Paper Map...",
-        message:
-          "Checking whether this paper already has a generated bounded reading map.",
-        tone: "progress",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (paperMap?.status === "generated") {
-      return {
-        title: "Paper Map ready",
-        message:
-          "A stored structured Paper Map is available for this paper, with citations and retrieval trace.",
-        tone: "ready",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: false,
-      };
-    }
-
-    if (paperMap?.status === "failed") {
-      return {
-        title: "Paper Map generation failed. You can retry.",
-        message:
-          "The stored result is marked failed. Retry to regenerate the bounded Paper Map from current evidence.",
-        tone: "error",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: true,
-      };
-    }
-
-    if (paperMapNotGenerated) {
-      return {
-        title: "No Paper Map generated yet.",
-        message:
-          "AI search is ready. Generate a structured Paper Map from fixed retrieval tasks and cited evidence.",
-        tone: "default",
-        canGenerateEmbeddings: false,
-        canGeneratePaperMap: true,
-      };
-    }
-
-    return {
-      title: "Paper Map available once requested",
-      message:
-        "This paper is ready for bounded Paper Map generation. Generate it when you want the structured reading view.",
-      tone: "ready",
-      canGenerateEmbeddings: false,
-      canGeneratePaperMap: true,
     };
   }
 
@@ -1064,7 +910,7 @@ export default function HomePage() {
 
     const cleanedQuestion = qaQuestion.trim();
     if (!cleanedQuestion) {
-      setQaErrorMessage("Enter a question before asking the paper.");
+      setQaErrorMessage("请输入问题后再提交。");
       return;
     }
 
@@ -1103,7 +949,7 @@ export default function HomePage() {
       }
 
       setQaErrorMessage(
-        getUserErrorMessage(error, "Failed to generate a grounded answer."),
+        getUserErrorMessage(error, "生成回答失败。"),
       );
     } finally {
       if (
@@ -1116,28 +962,21 @@ export default function HomePage() {
     }
   }
 
-  const currentStates = [
-    { name: "no token", active: !token },
-    {
-      name: "empty library",
-      active:
-        Boolean(token) && libraryLoaded && !isLoadingLibrary && papers.length === 0,
-    },
-    { name: "uploading", active: isUploading },
-    { name: "parsing", active: selectedPaper?.status === "parsing" },
-    { name: "ready", active: selectedPaper?.status === "ready" },
-    { name: "asking", active: isAsking },
-    { name: "selected paper", active: Boolean(selectedPaper) },
-    {
-      name: "error",
-      active: Boolean(
-        errorMessage ||
-          contentErrorMessage ||
-          qaErrorMessage ||
-          paperMapErrorMessage,
-      ),
-    },
-  ];
+  function getWorkspaceStatus(): string {
+    if (isUploading) {
+      return "上传中";
+    }
+    if (!selectedPaper) {
+      return libraryLoaded && papers.length === 0 ? "论文库为空" : "";
+    }
+    if (selectedPaper.status === "parsing") {
+      return "正在解析论文";
+    }
+    if (selectedPaper.status === "failed") {
+      return "论文解析失败";
+    }
+    return formatEmbeddingStatusLabel(selectedPaper.embedding_status);
+  }
 
   if (!isHydrated || !token) {
     return (
@@ -1154,6 +993,11 @@ export default function HomePage() {
   return (
     <AppShell
       onChangeToken={handleResetToken}
+      selectedPaperTitle={
+        selectedPaper ? getPaperDisplayTitle(selectedPaper) : null
+      }
+      workspaceStatus={getWorkspaceStatus()}
+      showRightSidebar={Boolean(selectedPaper)}
       errorMessage={errorMessage}
       successMessage={successMessage}
       leftSidebar={
@@ -1178,18 +1022,18 @@ export default function HomePage() {
           contentErrorMessage={contentErrorMessage}
           paperPages={paperPages}
           paperChunks={paperChunks}
+          hasLibraryPapers={papers.length > 0}
+          onUploadClick={() => fileInputRef.current?.click()}
         />
       }
       rightSidebar={
         <RightWorkspaceTabs
-          currentStates={currentStates}
           selectedPaper={selectedPaper}
           paperMap={paperMap}
           isGeneratingPaperMap={isGeneratingPaperMap}
           paperMapErrorMessage={paperMapErrorMessage}
           paperMapNotGenerated={paperMapNotGenerated}
           paperMapDisabledReason={getPaperMapDisabledReason()}
-          paperMapReadiness={getPaperMapReadinessState()}
           qaQuestion={qaQuestion}
           qaRetrievalMode={qaRetrievalMode}
           qaTopK={qaTopK}
