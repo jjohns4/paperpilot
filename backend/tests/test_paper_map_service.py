@@ -184,39 +184,39 @@ def _section_payload(title: str, summary: str, citation_ids: list[str], items: l
 def _supported_provider_result() -> PaperMapProviderResult:
     return PaperMapProviderResult(
         one_sentence_summary=_provider_section(
-            "One-sentence summary",
-            "A grounded paper summary [1].",
+            "一句话总结",
+            "基于证据的论文概述 [1]。",
             ["[1]"],
         ),
         research_problem=_provider_section(
-            "Research problem",
-            "The paper addresses a research problem [2].",
+            "研究问题",
+            "论文试图解决一个研究问题 [2]。",
             ["[2]"],
         ),
         contributions=_provider_section(
-            "Contributions",
-            "The paper contributes a bounded workflow [1].",
+            "核心贡献",
+            "论文提出了一个有边界的阅读流程 [1]。",
             ["[1]"],
-            items=[("Contribution detail [1].", ["[1]"])],
+            items=[("贡献细节 [1]。", ["[1]"])],
         ),
         method_pipeline=_provider_section(
-            "Method pipeline",
-            "The method uses retrieval plus synthesis [1].",
+            "方法流程",
+            "方法流程结合了检索与综合 [1]。",
             ["[1]"],
         ),
         experiments=_provider_section(
-            "Experiments",
-            "Experiments evaluate the approach [2].",
+            "实验与结论",
+            "实验结果评估了该方法 [2]。",
             ["[2]"],
         ),
         limitations=_provider_section(
-            "Limitations",
-            "Limitations remain evidence-bounded [2].",
+            "局限性与不确定点",
+            "局限性仍然受证据约束 [2]。",
             ["[2]"],
         ),
         suggested_reading_path=_provider_section(
-            "Suggested reading path",
-            "Start from the overview and method sections [1].",
+            "阅读建议",
+            "建议先读概述和方法部分 [1]。",
             ["[1]"],
         ),
         key_terms=[PaperMapProviderSectionItem(text="retrieval", citation_ids=["[1]"])],
@@ -390,16 +390,16 @@ def test_paper_map_service_filters_citations_to_selected_retrieved_chunks() -> N
     provider = _FixedPaperMapProvider(
         PaperMapProviderResult(
             one_sentence_summary=_provider_section(
-                "One-sentence summary",
-                "A grounded paper summary [1].",
+                "一句话总结",
+                "基于证据的论文概述 [1]。",
                 ["[1]", "[999]"],
             ),
-            research_problem=_provider_section("Research problem", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            contributions=_provider_section("Contributions", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            method_pipeline=_provider_section("Method pipeline", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            experiments=_provider_section("Experiments", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            limitations=_provider_section("Limitations", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            suggested_reading_path=_provider_section("Suggested reading path", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            research_problem=_provider_section("研究问题", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            contributions=_provider_section("核心贡献", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            method_pipeline=_provider_section("方法流程", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            experiments=_provider_section("实验与结论", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            limitations=_provider_section("局限性与不确定点", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            suggested_reading_path=_provider_section("阅读建议", PAPER_MAP_INSUFFICIENT_TEXT, []),
             key_terms=[PaperMapProviderSectionItem(text="retrieval", citation_ids=["[999]", "[1]"])],
         )
     )
@@ -428,16 +428,16 @@ def test_paper_map_service_removes_invalid_inline_citation_markers_conservativel
     provider = _FixedPaperMapProvider(
         PaperMapProviderResult(
             one_sentence_summary=_provider_section(
-                "One-sentence summary",
-                "A grounded paper summary [1] and fake support [999].",
+                "一句话总结",
+                "基于证据的论文概述 [1]，以及伪造支持 [999]。",
                 ["[1]"],
             ),
-            research_problem=_provider_section("Research problem", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            contributions=_provider_section("Contributions", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            method_pipeline=_provider_section("Method pipeline", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            experiments=_provider_section("Experiments", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            limitations=_provider_section("Limitations", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            suggested_reading_path=_provider_section("Suggested reading path", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            research_problem=_provider_section("研究问题", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            contributions=_provider_section("核心贡献", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            method_pipeline=_provider_section("方法流程", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            experiments=_provider_section("实验与结论", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            limitations=_provider_section("局限性与不确定点", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            suggested_reading_path=_provider_section("阅读建议", PAPER_MAP_INSUFFICIENT_TEXT, []),
             key_terms=[],
         )
     )
@@ -493,9 +493,14 @@ def test_paper_map_service_returns_failed_map_when_no_evidence_is_found() -> Non
     response = service.generate(paper.id)
 
     assert response.status == "failed"
+    assert response.one_sentence_summary.title == "一句话总结"
     assert response.one_sentence_summary.summary == PAPER_MAP_INSUFFICIENT_TEXT
     assert response.citations == []
     assert len(paper_map_repository.failed_calls) == 1
+    assert (
+        paper_map_repository.failed_calls[0]["error_message"]
+        == "未找到可用于生成论文地图的证据片段。"
+    )
     assert provider.calls == []
 
 
@@ -564,16 +569,16 @@ def test_paper_map_service_gets_persisted_map() -> None:
         status="generated",
         map_json={
             "one_sentence_summary": _section_payload(
-                "One-sentence summary",
-                "Stored summary [1].",
+                "一句话总结",
+                "已存储总结 [1]。",
                 ["[1]"],
             ),
-            "research_problem": _section_payload("Research problem", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "contributions": _section_payload("Contributions", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "method_pipeline": _section_payload("Method pipeline", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "experiments": _section_payload("Experiments", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "limitations": _section_payload("Limitations", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "suggested_reading_path": _section_payload("Suggested reading path", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "research_problem": _section_payload("研究问题", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "contributions": _section_payload("核心贡献", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "method_pipeline": _section_payload("方法流程", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "experiments": _section_payload("实验与结论", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "limitations": _section_payload("局限性与不确定点", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "suggested_reading_path": _section_payload("阅读建议", PAPER_MAP_INSUFFICIENT_TEXT, []),
             "key_terms": [],
             "citations": [],
         },
@@ -617,16 +622,16 @@ def test_paper_map_service_rejects_invalid_persisted_retrieval_trace() -> None:
         status="generated",
         map_json={
             "one_sentence_summary": _section_payload(
-                "One-sentence summary",
-                "Stored summary [1].",
+                "一句话总结",
+                "已存储总结 [1]。",
                 ["[1]"],
             ),
-            "research_problem": _section_payload("Research problem", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "contributions": _section_payload("Contributions", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "method_pipeline": _section_payload("Method pipeline", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "experiments": _section_payload("Experiments", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "limitations": _section_payload("Limitations", PAPER_MAP_INSUFFICIENT_TEXT, []),
-            "suggested_reading_path": _section_payload("Suggested reading path", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "research_problem": _section_payload("研究问题", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "contributions": _section_payload("核心贡献", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "method_pipeline": _section_payload("方法流程", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "experiments": _section_payload("实验与结论", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "limitations": _section_payload("局限性与不确定点", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            "suggested_reading_path": _section_payload("阅读建议", PAPER_MAP_INSUFFICIENT_TEXT, []),
             "key_terms": [],
             "citations": [],
         },

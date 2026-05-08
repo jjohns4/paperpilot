@@ -77,13 +77,13 @@ class PaperMapService:
     }
 
     SECTION_TITLES: dict[str, str] = {
-        "one_sentence_summary": "One-sentence summary",
-        "research_problem": "Research problem",
-        "contributions": "Contributions",
-        "method_pipeline": "Method pipeline",
-        "experiments": "Experiments",
-        "limitations": "Limitations",
-        "suggested_reading_path": "Suggested reading path",
+        "one_sentence_summary": "一句话总结",
+        "research_problem": "研究问题",
+        "contributions": "核心贡献",
+        "method_pipeline": "方法流程",
+        "experiments": "实验与结论",
+        "limitations": "局限性与不确定点",
+        "suggested_reading_path": "阅读建议",
     }
 
     _INLINE_CITATION_PATTERN = re.compile(r"\[\d+\]")
@@ -563,7 +563,7 @@ class PaperMapService:
                 retrieval_trace_json=[item.model_dump(mode="json") for item in retrieval_trace],
                 provider=provider_name,
                 model=None,
-                error_message="No evidence chunks were available for Paper Map generation.",
+                error_message="未找到可用于生成论文地图的证据片段。",
                 generated_at=generated_at,
             )
             return self._build_response(

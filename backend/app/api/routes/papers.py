@@ -13,6 +13,7 @@ from app.schemas.paper import (
     QARequest,
     PaperChunkResponse,
     PaperChunksResponse,
+    PaperDeleteResponse,
     PaperListResponse,
     PaperPageResponse,
     PaperPagesResponse,
@@ -24,7 +25,11 @@ from app.schemas.paper import (
 from app.schemas.paper_map import PaperMapResponse
 from app.services.embedding_service import EmbeddingService, EmbeddingServiceError
 from app.services.paper_map_service import PaperMapService, PaperMapServiceError
-from app.services.paper_service import PaperService, PaperUploadValidationError
+from app.services.paper_service import (
+    PaperService,
+    PaperServiceError,
+    PaperUploadValidationError,
+)
 from app.services.qa_service import QAService, QAServiceError
 from app.services.retrieval_service import RetrievalService, RetrievalServiceError
 from app.workers.queue import enqueue_embed_paper
@@ -112,6 +117,29 @@ def get_paper(
     if paper is None:
         raise _paper_not_found_error(paper_id)
     return _paper_response(paper)
+
+
+@router.delete("/{paper_id}", response_model=PaperDeleteResponse)
+def delete_paper(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> PaperDeleteResponse:
+    service = PaperService(session, settings)
+    try:
+        deleted = service.delete_paper(paper_id)
+    except PaperServiceError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error": {
+                    "code": exc.code,
+                    "message": str(exc),
+                }
+            },
+        ) from exc
+
+    return PaperDeleteResponse.model_validate(deleted)
 
 
 @router.post(

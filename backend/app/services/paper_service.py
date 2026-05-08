@@ -1,5 +1,6 @@
-"""Business logic for protected paper upload handling."""
+"""Business logic for protected paper upload handling and lifecycle actions."""
 
+import shutil
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -11,6 +12,7 @@ from app.models.paper import Paper
 from app.models.paper_chunk import PaperChunk
 from app.models.paper_page import PaperPage
 from app.repositories.paper_content_repository import PaperContentRepository
+from app.repositories.paper_map_repository import PaperMapRepository
 from app.repositories.paper_repository import PaperRepository
 from app.workers.queue import enqueue_parse_paper
 
@@ -20,6 +22,15 @@ CHUNK_SIZE_BYTES = 1024 * 1024
 
 class PaperUploadValidationError(ValueError):
     """Structured validation error for upload requests."""
+
+    def __init__(self, code: str, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status_code = status_code
+
+
+class PaperServiceError(ValueError):
+    """Structured service error for paper lifecycle actions."""
 
     def __init__(self, code: str, message: str, status_code: int) -> None:
         super().__init__(message)
@@ -86,6 +97,7 @@ class PaperService:
         self.settings = settings
         self.repository = PaperRepository(session)
         self.content_repository = PaperContentRepository(session)
+        self.paper_map_repository = PaperMapRepository(session)
         self.backend_dir = Path(__file__).resolve().parents[2]
         self.repo_root = Path(__file__).resolve().parents[3]
 
@@ -110,6 +122,34 @@ class PaperService:
             except OSError:
                 # Leave non-empty directories alone so unexpected state remains inspectable.
                 pass
+
+    def _paper_storage_dir(self, paper_id: UUID) -> Path:
+        upload_root = self._resolve_upload_root().resolve()
+        paper_dir = (upload_root / str(paper_id)).resolve()
+        paper_dir.relative_to(upload_root)
+        return paper_dir
+
+    def _cleanup_paper_storage(self, paper_id: UUID) -> None:
+        """Best-effort cleanup for the uploaded paper directory."""
+
+        try:
+            paper_dir = self._paper_storage_dir(paper_id)
+        except ValueError:
+            return
+
+        if not paper_dir.exists():
+            return
+
+        try:
+            if paper_dir.is_dir():
+                shutil.rmtree(paper_dir)
+            else:
+                paper_dir.unlink()
+        except FileNotFoundError:
+            return
+        except OSError:
+            # Keep deletion best-effort so a storage cleanup miss does not block DB deletion.
+            return
 
     async def upload_paper(self, file: UploadFile) -> Paper:
         """Persist an uploaded PDF and create its initial paper record."""
@@ -189,3 +229,38 @@ class PaperService:
         """List parsed chunks for a paper."""
 
         return self.content_repository.list_chunks_by_paper(paper_id)
+
+    def delete_paper(self, paper_id: UUID) -> dict[str, object]:
+        """Delete one paper, its related records, and its stored upload directory."""
+
+        paper = self.repository.get_paper(paper_id)
+        if paper is None:
+            raise PaperServiceError(
+                "paper_not_found",
+                f"Paper {paper_id} was not found.",
+                status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            self.paper_map_repository.delete_by_paper_id(paper_id)
+            self.content_repository.delete_existing_content(paper_id)
+            deleted = self.repository.delete_paper(paper_id)
+            if not deleted:
+                raise PaperServiceError(
+                    "paper_not_found",
+                    f"Paper {paper_id} was not found.",
+                    status.HTTP_404_NOT_FOUND,
+                )
+            self.session.commit()
+        except PaperServiceError:
+            self.session.rollback()
+            raise
+        except Exception:
+            self.session.rollback()
+            raise
+
+        self._cleanup_paper_storage(paper_id)
+        return {
+            "deleted": True,
+            "paper_id": paper_id,
+        }

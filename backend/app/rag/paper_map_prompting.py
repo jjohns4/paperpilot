@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from app.providers.paper_map_provider import PaperMapEvidenceBlock, PaperMapTraceInput
 
 
-PAPER_MAP_INSUFFICIENT_TEXT = "The paper does not provide enough evidence for this section."
+PAPER_MAP_INSUFFICIENT_TEXT = "论文中未找到足够证据支持这一部分。"
 PAPER_MAP_SECTION_KEYS = [
     "one_sentence_summary",
     "research_problem",
@@ -30,11 +30,12 @@ def build_paper_map_messages(
     """Build a bounded Paper Map generation prompt."""
 
     system_prompt = (
-        "You generate a structured Paper Map for one academic paper using only the supplied evidence blocks and retrieval trace. "
-        "Do not use outside knowledge. "
-        "Every factual statement should cite only the supplied citation ids when possible. "
-        f"If a section is not supported, say exactly: {PAPER_MAP_INSUFFICIENT_TEXT} "
-        "Do not invent page numbers, sections, or citations."
+        "你是 PaperPilot 的论文地图生成助手。"
+        "你要基于提供的证据片段和检索轨迹，为单篇学术论文生成中文阅读指引。"
+        "只能使用给定证据，不能使用外部知识，不能编造事实、页码、章节或引用。"
+        "所有主要结论在有依据时都要只使用已提供的 citation id。"
+        "输出要简洁、清楚、适合论文阅读。"
+        f"如果某一部分证据不足，summary 或 item 必须明确写出：{PAPER_MAP_INSUFFICIENT_TEXT}"
     )
 
     evidence_lines: list[str] = []
@@ -59,19 +60,20 @@ def build_paper_map_messages(
     trace_text = "\n".join(trace_lines)
 
     user_prompt = (
-        f"Paper id:\n{paper_id}\n\n"
-        "Required sections:\n"
+        f"论文 ID：\n{paper_id}\n\n"
+        "必须生成的部分：\n"
         f"{section_lines}\n\n"
-        "Evidence blocks:\n"
+        "证据片段：\n"
         f"{evidence_text}\n\n"
-        "Retrieval trace:\n"
+        "检索轨迹：\n"
         f"{trace_text}\n\n"
-        "Return a JSON object with keys:\n"
+        "请返回 JSON 对象，包含以下 keys：\n"
         "one_sentence_summary, research_problem, contributions, method_pipeline, experiments, limitations, suggested_reading_path, key_terms.\n"
-        "Each section object must contain: title, summary, items, citation_ids.\n"
-        "Each item must contain: text, citation_ids.\n"
-        "key_terms must be a list of {text, citation_ids}.\n"
-        f"If a section lacks support, use the exact sentence: {PAPER_MAP_INSUFFICIENT_TEXT}"
+        "每个 section object 都必须包含：title, summary, items, citation_ids。\n"
+        "每个 item 都必须包含：text, citation_ids。\n"
+        "key_terms 必须是 {text, citation_ids} 列表。\n"
+        "请把输出写成中文阅读指引：一句话总结、研究问题、核心贡献、方法流程、实验与结论、局限性、阅读建议、关键术语。\n"
+        f"如果某一部分缺少证据，必须使用这句中文：{PAPER_MAP_INSUFFICIENT_TEXT}"
     )
 
     return system_prompt, user_prompt

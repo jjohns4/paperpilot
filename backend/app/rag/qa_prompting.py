@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from app.providers.qa_provider import QAEvidenceBlock
 
 
-UNSUPPORTED_ANSWER_TEXT = "The paper does not provide enough evidence for that answer."
+UNSUPPORTED_ANSWER_TEXT = "论文中未找到足够证据回答这个问题。"
 
 
 def build_qa_messages(
@@ -18,10 +18,11 @@ def build_qa_messages(
     """Build a simple evidence-grounded QA prompt."""
 
     system_prompt = (
-        "You answer questions about an academic paper using only the provided evidence blocks. "
-        "Do not use outside knowledge. "
-        "Every supported answer must cite only the provided citation ids. "
-        f"If the evidence is insufficient, reply with unsupported=true and answer exactly: {UNSUPPORTED_ANSWER_TEXT}"
+        "你是 PaperPilot 的论文阅读助手。"
+        "你只能依据提供的证据片段回答论文问题，不能使用外部知识或自行补全。"
+        "所有有依据的结论都必须只引用已提供的 citation id。"
+        "最终 answer 必须使用简洁中文；引用标记保持 [1] 这类格式。"
+        f"如果证据不足，返回 unsupported=true，并且 answer 必须严格等于：{UNSUPPORTED_ANSWER_TEXT}"
     )
 
     evidence_lines: list[str] = []
@@ -34,11 +35,11 @@ def build_qa_messages(
     evidence_text = "\n\n".join(evidence_lines)
 
     user_prompt = (
-        "Question:\n"
+        "问题：\n"
         f"{question}\n\n"
-        "Evidence blocks:\n"
+        "证据片段：\n"
         f"{evidence_text}\n\n"
-        "Return a JSON object with keys: answer, unsupported, citations."
+        "返回 JSON 对象，包含 answer、unsupported、citations 三个字段。"
     )
 
     return system_prompt, user_prompt

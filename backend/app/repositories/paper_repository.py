@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models.paper import Paper
@@ -66,6 +66,12 @@ class PaperRepository:
 
     def get_paper(self, paper_id: UUID) -> Paper | None:
         return self.session.get(Paper, paper_id)
+
+    def delete_paper(self, paper_id: UUID) -> bool:
+        """Stage deletion of a paper row in the current transaction."""
+
+        result = self.session.execute(delete(Paper).where(Paper.id == paper_id))
+        return bool(result.rowcount)
 
     def list_papers(self) -> list[Paper]:
         statement = select(Paper).order_by(Paper.created_at.desc())

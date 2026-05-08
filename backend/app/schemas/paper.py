@@ -50,6 +50,13 @@ class PaperUploadResponse(BaseModel):
     paper: PaperResponse
 
 
+class PaperDeleteResponse(BaseModel):
+    """Delete response for one uploaded paper."""
+
+    deleted: bool
+    paper_id: UUID
+
+
 class PaperPageResponse(BaseModel):
     """Stored per-page text for a parsed paper."""
 

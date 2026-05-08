@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.models.paper_map import PaperMap
@@ -22,6 +22,11 @@ class PaperMapRepository:
 
         statement = select(PaperMap).where(PaperMap.paper_id == paper_id)
         return self.session.scalar(statement)
+
+    def delete_by_paper_id(self, paper_id: UUID) -> None:
+        """Stage deletion of a stored Paper Map for one paper."""
+
+        self.session.execute(delete(PaperMap).where(PaperMap.paper_id == paper_id))
 
     def upsert_generated_map(
         self,

@@ -1,20 +1,21 @@
 # Backend Paper Map Foundation
 
-This directory now contains the protected backend upload, parsing, embedding, retrieval, grounded QA, and bounded Paper Map foundation:
+This directory now contains the protected backend upload, parsing, embedding, retrieval, grounded QA, bounded Paper Map foundation, and protected paper deletion flow:
 
 - backend package metadata
 - environment-backed settings
 - public health route
 - protected paper upload, list, detail, pages, and chunks APIs
+- protected paper deletion API
 - SQLAlchemy paper, page, and chunk persistence
 - Alembic migrations for parsed paper storage
 - Redis/RQ background parsing integration
 - embedding provider abstraction and pgvector persistence
 - hybrid retrieval over embedded paper chunks
 - citation-grounded QA over retrieved chunks
-- bounded Paper Map generation with fixed retrieval tasks, citation filtering, and persistence
+- bounded Paper Map generation with fixed retrieval tasks, citation filtering, persistence, and Chinese reading-guide output
 
-Stage 4A adds the backend foundation for Paper Map generation. It is a bounded reading-agent workflow with fixed retrieval steps and citation constraints, not a free-form autonomous agent. It still does not implement frontend Paper Map rendering, notes, export, or real evaluation.
+Stage 4E-1 adds product-correct deletion plus Chinese default QA and Paper Map outputs. It remains a bounded reading-agent workflow with fixed retrieval steps and citation constraints, not a free-form autonomous agent. This stage is backend-only and does not change frontend code.
 
 ## Local Setup
 
@@ -85,6 +86,13 @@ curl http://127.0.0.1:8000/api/papers \
   -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
 ```
 
+Delete a paper and its related parsed content, Paper Map record, and upload directory:
+
+```bash
+curl -X DELETE http://127.0.0.1:8000/api/papers/<paper_id> \
+  -H "X-PaperPilot-Access-Token: change-me-local-beta-token"
+```
+
 List parsed pages:
 
 ```bash
@@ -123,6 +131,13 @@ curl -X POST http://127.0.0.1:8000/api/papers/<paper_id>/qa/ask \
   -H "X-PaperPilot-Access-Token: change-me-local-beta-token" \
   -d '{"query":"What method is used?","top_k":5,"retrieval_mode":"hybrid"}'
 ```
+
+QA output policy:
+
+- Product-facing answers default to Chinese.
+- Citations remain grounded to retrieved evidence only.
+- If evidence is insufficient, the backend returns:
+  `论文中未找到足够证据回答这个问题。`
 
 Generate a bounded Paper Map after retrieval is ready:
 
@@ -201,9 +216,12 @@ Paper Map notes:
 
 - Paper Map uses a fixed retrieval plan over overview, problem, contributions, method, experiments, limitations, and reading-path evidence.
 - Paper Map is a bounded reading-agent workflow, not a free autonomous agent.
+- Paper Map default analysis text is concise Chinese and is intended to read like a Chinese reading guide.
+- Evidence quotes may remain in the paper's original language.
 - The default local provider is `PAPER_MAP_PROVIDER=mock`.
 - `PAPER_MAP_PROVIDER=openai` is supported through provider abstraction but is not used in tests.
-- Stage 4A is backend-only. No Paper Map frontend is included until Stage 4B.
+- Retrieval trace stays internal/secondary backend data rather than primary product content.
+- Stage 4E-1 is backend-only. No frontend code is changed in this stage.
 - Stage 4A does not claim real evaluation metrics.
 
 Manual Stage 3B-Eval-lite flow:

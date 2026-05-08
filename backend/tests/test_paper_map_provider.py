@@ -12,7 +12,10 @@ from app.providers.paper_map_provider import (
     PaperMapProviderConfigurationError,
     PaperMapTraceInput,
 )
-from app.rag.paper_map_prompting import PAPER_MAP_INSUFFICIENT_TEXT
+from app.rag.paper_map_prompting import (
+    PAPER_MAP_INSUFFICIENT_TEXT,
+    build_paper_map_messages,
+)
 from app.schemas.paper_map import PaperMapResponse
 
 
@@ -57,13 +60,13 @@ def test_mock_paper_map_provider_is_deterministic() -> None:
         _trace_item("experiments", "[2]"),
     ]
     section_titles = {
-        "one_sentence_summary": "One-sentence summary",
-        "research_problem": "Research problem",
-        "contributions": "Contributions",
-        "method_pipeline": "Method pipeline",
-        "experiments": "Experiments",
-        "limitations": "Limitations",
-        "suggested_reading_path": "Suggested reading path",
+        "one_sentence_summary": "一句话总结",
+        "research_problem": "研究问题",
+        "contributions": "核心贡献",
+        "method_pipeline": "方法流程",
+        "experiments": "实验与结论",
+        "limitations": "局限性与不确定点",
+        "suggested_reading_path": "阅读建议",
     }
 
     first = provider.generate_map(
@@ -81,6 +84,7 @@ def test_mock_paper_map_provider_is_deterministic() -> None:
 
     assert first == second
     assert first.one_sentence_summary.citation_ids == ["[1]"]
+    assert "基于证据" in first.one_sentence_summary.summary
 
 
 def test_openai_paper_map_provider_requires_api_key() -> None:
@@ -104,13 +108,13 @@ def test_mock_paper_map_provider_returns_insufficient_sections_without_trace_sup
         evidence_blocks=[_evidence_block("[1]", "Only one method paragraph is available.")],
         retrieval_trace=[],
         section_titles={
-            "one_sentence_summary": "One-sentence summary",
-            "research_problem": "Research problem",
-            "contributions": "Contributions",
-            "method_pipeline": "Method pipeline",
-            "experiments": "Experiments",
-            "limitations": "Limitations",
-            "suggested_reading_path": "Suggested reading path",
+            "one_sentence_summary": "一句话总结",
+            "research_problem": "研究问题",
+            "contributions": "核心贡献",
+            "method_pipeline": "方法流程",
+            "experiments": "实验与结论",
+            "limitations": "局限性与不确定点",
+            "suggested_reading_path": "阅读建议",
         },
     )
 
@@ -124,13 +128,13 @@ def test_mock_paper_map_provider_output_can_be_converted_to_response_schema() ->
         evidence_blocks=[_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
         retrieval_trace=[_trace_item("overview", "[1]")],
         section_titles={
-            "one_sentence_summary": "One-sentence summary",
-            "research_problem": "Research problem",
-            "contributions": "Contributions",
-            "method_pipeline": "Method pipeline",
-            "experiments": "Experiments",
-            "limitations": "Limitations",
-            "suggested_reading_path": "Suggested reading path",
+            "one_sentence_summary": "一句话总结",
+            "research_problem": "研究问题",
+            "contributions": "核心贡献",
+            "method_pipeline": "方法流程",
+            "experiments": "实验与结论",
+            "limitations": "局限性与不确定点",
+            "suggested_reading_path": "阅读建议",
         },
     )
 
@@ -204,14 +208,14 @@ def test_openai_paper_map_provider_uses_strict_structured_output(monkeypatch) ->
             captured_calls.append(kwargs)
             return SimpleNamespace(
                 output_text=(
-                    '{"one_sentence_summary":{"title":"One-sentence summary","summary":"Summary [1]",'
+                    '{"one_sentence_summary":{"title":"一句话总结","summary":"中文总结 [1]",'
                     '"items":[],"citation_ids":["[1]"]},'
-                    '"research_problem":{"title":"Research problem","summary":"Problem [1]","items":[],"citation_ids":["[1]"]},'
-                    '"contributions":{"title":"Contributions","summary":"Contrib [1]","items":[],"citation_ids":["[1]"]},'
-                    '"method_pipeline":{"title":"Method pipeline","summary":"Method [1]","items":[],"citation_ids":["[1]"]},'
-                    '"experiments":{"title":"Experiments","summary":"Experiments [1]","items":[],"citation_ids":["[1]"]},'
-                    '"limitations":{"title":"Limitations","summary":"Limits [1]","items":[],"citation_ids":["[1]"]},'
-                    '"suggested_reading_path":{"title":"Suggested reading path","summary":"Read [1]","items":[],"citation_ids":["[1]"]},'
+                    '"research_problem":{"title":"研究问题","summary":"研究问题 [1]","items":[],"citation_ids":["[1]"]},'
+                    '"contributions":{"title":"核心贡献","summary":"核心贡献 [1]","items":[],"citation_ids":["[1]"]},'
+                    '"method_pipeline":{"title":"方法流程","summary":"方法流程 [1]","items":[],"citation_ids":["[1]"]},'
+                    '"experiments":{"title":"实验与结论","summary":"实验与结论 [1]","items":[],"citation_ids":["[1]"]},'
+                    '"limitations":{"title":"局限性与不确定点","summary":"局限性 [1]","items":[],"citation_ids":["[1]"]},'
+                    '"suggested_reading_path":{"title":"阅读建议","summary":"阅读建议 [1]","items":[],"citation_ids":["[1]"]},'
                     '"key_terms":[{"text":"retrieval","citation_ids":["[1]"]}]}'
                 )
             )
@@ -237,16 +241,38 @@ def test_openai_paper_map_provider_uses_strict_structured_output(monkeypatch) ->
         evidence_blocks=[_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
         retrieval_trace=[_trace_item("overview", "[1]")],
         section_titles={
-            "one_sentence_summary": "One-sentence summary",
-            "research_problem": "Research problem",
-            "contributions": "Contributions",
-            "method_pipeline": "Method pipeline",
-            "experiments": "Experiments",
-            "limitations": "Limitations",
-            "suggested_reading_path": "Suggested reading path",
+            "one_sentence_summary": "一句话总结",
+            "research_problem": "研究问题",
+            "contributions": "核心贡献",
+            "method_pipeline": "方法流程",
+            "experiments": "实验与结论",
+            "limitations": "局限性与不确定点",
+            "suggested_reading_path": "阅读建议",
         },
     )
 
     assert result.one_sentence_summary.citation_ids == ["[1]"]
     assert captured_calls
     assert captured_calls[0]["text"]["format"]["strict"] is True
+
+
+def test_build_paper_map_messages_require_chinese_reading_guide() -> None:
+    system_prompt, user_prompt = build_paper_map_messages(
+        paper_id="paper-1",
+        evidence_blocks=[_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
+        retrieval_trace=[_trace_item("overview", "[1]")],
+        section_titles={
+            "one_sentence_summary": "一句话总结",
+            "research_problem": "研究问题",
+            "contributions": "核心贡献",
+            "method_pipeline": "方法流程",
+            "experiments": "实验与结论",
+            "limitations": "局限性与不确定点",
+            "suggested_reading_path": "阅读建议",
+        },
+    )
+
+    assert "中文阅读指引" in system_prompt
+    assert PAPER_MAP_INSUFFICIENT_TEXT in system_prompt
+    assert "一句话总结" in user_prompt
+    assert "关键术语" in user_prompt

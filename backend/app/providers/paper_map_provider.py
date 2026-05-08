@@ -223,13 +223,19 @@ class MockPaperMapProvider:
             )
 
         primary_block = evidence_by_citation[citation_ids[0]]
-        summary = (
-            f"Based on the retrieved evidence, {title.lower()} centers on "
-            f"{cls._preview(primary_block.text)} {citation_ids[0]}"
-        )
+        summary_prefix = {
+            "overview": "基于证据，这篇论文可以概括为：",
+            "research_problem": "基于证据，论文试图解决的问题是：",
+            "contributions": "基于证据，论文的核心贡献包括：",
+            "method_pipeline": "基于证据，方法流程可以概括为：",
+            "experiments": "基于证据，实验与结论主要表明：",
+            "limitations": "基于证据，论文呈现出的局限或不确定点包括：",
+            "reading_path": "基于证据，建议优先阅读：",
+        }.get(task_name, "基于证据，本部分主要说明：")
+        summary = f"{summary_prefix}{cls._preview(primary_block.text)} {citation_ids[0]}"
         items = [
             PaperMapProviderSectionItem(
-                text=f"{cls._preview(evidence_by_citation[citation_id].text)} {citation_id}",
+                text=f"可结合这段证据阅读：{cls._preview(evidence_by_citation[citation_id].text)} {citation_id}",
                 citation_ids=[citation_id],
             )
             for citation_id in citation_ids

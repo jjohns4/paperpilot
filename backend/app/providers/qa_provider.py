@@ -97,10 +97,10 @@ class MockQAProvider:
         answer_parts = []
         for block in selected_blocks:
             preview = " ".join(block.text.split())[:180]
-            answer_parts.append(f"{preview} {block.citation_id}")
+            answer_parts.append(f"证据显示：{preview} {block.citation_id}")
 
         return QAProviderResult(
-            answer="Based on the retrieved evidence, " + " ".join(answer_parts),
+            answer="根据论文证据，" + "；".join(answer_parts),
             unsupported=False,
             cited_citation_ids=[block.citation_id for block in selected_blocks],
         )
