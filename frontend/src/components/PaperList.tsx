@@ -12,7 +12,9 @@ import type { Paper } from "@/lib/types";
 type PaperListProps = {
   papers: Paper[];
   selectedPaperId: string | null;
+  deletingPaperId: string | null;
   onSelectPaper: (paperId: string) => void;
+  onDeletePaper: (paperId: string) => void;
 };
 
 function getLibrarySignal(paper: Paper): string {
@@ -28,34 +30,52 @@ function getLibrarySignal(paper: Paper): string {
 export function PaperList({
   papers,
   selectedPaperId,
+  deletingPaperId,
   onSelectPaper,
+  onDeletePaper,
 }: PaperListProps) {
   return (
     <div className="library-list" role="list">
       {papers.map((paper) => (
-        <button
+        <article
           key={paper.id}
-          type="button"
           className={
             paper.id === selectedPaperId ? "library-card active" : "library-card"
           }
-          onClick={() => onSelectPaper(paper.id)}
+          role="listitem"
         >
           <div className="library-card-header">
-            <strong>{getPaperDisplayTitle(paper)}</strong>
             <PaperStatusBadge status={paper.status} compact />
+            <button
+              type="button"
+              className="library-delete-action"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDeletePaper(paper.id);
+              }}
+              disabled={deletingPaperId === paper.id}
+            >
+              {deletingPaperId === paper.id ? "删除中..." : "删除"}
+            </button>
           </div>
-          <p className="library-filename">{paper.original_filename}</p>
-          <div className="library-meta">
-            <span>{formatFileSize(paper.file_size_bytes)}</span>
-            <span>{formatTimestamp(paper.created_at)}</span>
-          </div>
-          <div className="library-footer">
-            <span className="library-preview-signal">
-              {getLibrarySignal(paper)}
-            </span>
-          </div>
-        </button>
+          <button
+            type="button"
+            className="library-select-button"
+            onClick={() => onSelectPaper(paper.id)}
+          >
+            <strong>{getPaperDisplayTitle(paper)}</strong>
+            <p className="library-filename">{paper.original_filename}</p>
+            <div className="library-meta">
+              <span>{formatFileSize(paper.file_size_bytes)}</span>
+              <span>{formatTimestamp(paper.created_at)}</span>
+            </div>
+            <div className="library-footer">
+              <span className="library-preview-signal">
+                {getLibrarySignal(paper)}
+              </span>
+            </div>
+          </button>
+        </article>
       ))}
     </div>
   );

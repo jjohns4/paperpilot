@@ -5,10 +5,10 @@ import {
   formatPaperStatusLabel,
 } from "@/components/PaperStatusBadge";
 import {
-  formatEmbeddingStatusLabel,
   formatFileSize,
   formatTimestamp,
   getPaperDisplayTitle,
+  truncatePreview,
 } from "@/lib/format";
 import type { Paper, PaperChunk, PaperPage } from "@/lib/types";
 
@@ -89,7 +89,20 @@ export function PaperWorkspace({
 }: PaperWorkspaceProps) {
   const workspaceStatus = selectedPaper ? getWorkspaceStatusCopy(selectedPaper) : null;
   const showReadingContent = selectedPaper?.status === "ready";
-  const showReaderPlaceholder = selectedPaper?.status === "ready";
+  const abstractLikeChunk = paperChunks.find((chunk) => {
+    const normalizedSection = chunk.section?.toLowerCase() || "";
+    return normalizedSection.includes("abstract") || normalizedSection.includes("摘要");
+  });
+  const overviewPreview =
+    abstractLikeChunk?.text || paperPages[0]?.text || paperChunks[0]?.text || null;
+  const aiStatusLabel =
+    selectedPaper?.embedding_status === "ready"
+      ? "AI 就绪"
+      : selectedPaper?.embedding_status === "embedding"
+        ? "正在准备 AI 检索"
+        : selectedPaper?.embedding_status === "failed"
+          ? "AI 检索失败"
+          : "AI 检索未准备";
 
   return (
     <section className="workspace-panel center-panel">
@@ -109,7 +122,7 @@ export function PaperWorkspace({
       {!selectedPaper ? (
         <div className="empty-state-card roomy-card onboarding-empty-state">
           <h3>上传或选择论文</h3>
-          <p>上传 PDF 后，可查看解析内容、提问并生成论文地图。</p>
+          <p>上传 PDF 后，可查看论文概览、提问并生成论文地图。</p>
           <div className="empty-state-actions">
             <button type="button" className="primary-action" onClick={onUploadClick}>
               上传 PDF
@@ -140,24 +153,41 @@ export function PaperWorkspace({
                 <strong>{formatFileSize(selectedPaper.file_size_bytes)}</strong>
               </div>
               <div>
-                <span>AI 检索</span>
-                <strong>{formatEmbeddingStatusLabel(selectedPaper.embedding_status)}</strong>
-              </div>
-              <div>
-                <span>解析内容</span>
+                <span>当前状态</span>
                 <strong>
                   {selectedPaper.status === "ready"
-                    ? `${paperPages.length} 页 · ${paperChunks.length} 段`
+                    ? "解析完成"
+                    : formatPaperStatusLabel(selectedPaper.status)}
+                </strong>
+              </div>
+              <div>
+                <span>AI 状态</span>
+                <strong>{aiStatusLabel}</strong>
+              </div>
+              <div>
+                <span>页面数</span>
+                <strong>{selectedPaper.status === "ready" ? `${paperPages.length} 页` : "准备中"}</strong>
+              </div>
+              <div>
+                <span>段落数</span>
+                <strong>
+                  {selectedPaper.status === "ready"
+                    ? `${paperChunks.length} 段`
                     : "准备中"}
                 </strong>
               </div>
             </div>
+
+            {overviewPreview ? (
+              <div className="paper-overview-preview">
+                <h4>内容概览</h4>
+                <p>{truncatePreview(overviewPreview, 560)}</p>
+              </div>
+            ) : null}
           </section>
 
           {workspaceStatus ? (
-            <section
-              className={`status-banner status-banner-${workspaceStatus.tone}`}
-            >
+            <section className={`status-banner status-banner-${workspaceStatus.tone}`}>
               <div>
                 <h3>{workspaceStatus.title}</h3>
                 <p>{workspaceStatus.message}</p>
@@ -170,21 +200,6 @@ export function PaperWorkspace({
               <div>
                 <h3>解析内容暂不可用</h3>
                 <p>{contentErrorMessage}</p>
-              </div>
-            </section>
-          ) : null}
-
-          {showReaderPlaceholder ? (
-            <section className="surface-card reader-placeholder-card">
-              <div className="reader-placeholder-copy">
-                <h3>论文内容</h3>
-              </div>
-              <p>当前版本先展示解析后的页面与段落内容。</p>
-              <div className="reader-placeholder-lines" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-                <span />
               </div>
             </section>
           ) : null}

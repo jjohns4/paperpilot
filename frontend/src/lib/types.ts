@@ -27,6 +27,11 @@ export type PaperUploadResponse = {
   paper: Paper;
 };
 
+export type PaperDeleteResponse = {
+  deleted: boolean;
+  paper_id: string;
+};
+
 export type PaperPage = {
   id: string;
   paper_id: string;

@@ -1,7 +1,7 @@
 import { truncatePreview } from "@/lib/format";
 import type { PaperPage } from "@/lib/types";
 
-const PAGE_PREVIEW_LIMIT = 4;
+const PAGE_PREVIEW_LIMIT = 3;
 
 type PagesPreviewProps = {
   pages: PaperPage[];
@@ -18,7 +18,7 @@ export function PagesPreview({
     <section className="surface-card content-section-card">
       <div className="preview-card-header">
         <h3>页面预览</h3>
-        <span className="chip muted">{`${pages.length} 页`}</span>
+        <span className="panel-note">{`${pages.length} 页`}</span>
       </div>
       {isLoadingContent ? (
         <p className="preview-empty">正在加载页面内容...</p>

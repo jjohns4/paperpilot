@@ -10,6 +10,7 @@ import { TokenGate } from "@/components/TokenGate";
 import {
   ApiClientError,
   askPaperQuestion,
+  deletePaper,
   enqueuePaperEmbeddings,
   generatePaperMap,
   getPaper,
@@ -29,7 +30,6 @@ import type {
   PaperMapResponse,
   PaperPage,
   QAAnswer,
-  RetrievalMode,
 } from "@/lib/types";
 
 const TOKEN_STORAGE_KEY = "paperpilot.beta_access_token";
@@ -45,6 +45,9 @@ function getUserErrorMessage(error: unknown, fallback: string): string {
     }
     if (error.code === "beta_access_not_configured") {
       return "后端尚未配置访问令牌。";
+    }
+    if (error.code === "paper_not_found") {
+      return "论文不存在或已删除。";
     }
     return fallback;
   }
@@ -99,8 +102,7 @@ export default function HomePage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [contentErrorMessage, setContentErrorMessage] = useState<string | null>(null);
   const [qaQuestion, setQaQuestion] = useState("");
-  const [qaRetrievalMode, setQaRetrievalMode] = useState<RetrievalMode>("hybrid");
-  const [qaTopK, setQaTopK] = useState(5);
+  const [deletingPaperId, setDeletingPaperId] = useState<string | null>(null);
   const [isStartingEmbeddings, setIsStartingEmbeddings] = useState(false);
   const [isAsking, setIsAsking] = useState(false);
   const [qaAnswer, setQaAnswer] = useState<QAAnswer | null>(null);
@@ -118,6 +120,8 @@ export default function HomePage() {
   const selectedPaperMapPaperId = selectedPaper?.id ?? null;
   const selectedPaperMapStatus = selectedPaper?.status ?? null;
   const selectedPaperMapEmbeddingStatus = selectedPaper?.embedding_status ?? null;
+  const qaRetrievalMode = "hybrid" as const;
+  const qaTopK = 5;
 
   const setActivePaperId = useCallback((paperId: string | null) => {
     selectedPaperIdRef.current = paperId;
@@ -159,6 +163,22 @@ export default function HomePage() {
     setPaperMapErrorMessage(null);
     setPaperMapNotGenerated(false);
   }, []);
+
+  const clearSelectedPaperWorkspaceState = useCallback(() => {
+    setSelectedPaper(null);
+    setActivePaperId(null);
+    clearParsedContent();
+    setQaQuestion("");
+    cancelCurrentQaFeedback();
+    cancelCurrentEmbeddingFeedback();
+    cancelCurrentPaperMapFeedback();
+  }, [
+    cancelCurrentEmbeddingFeedback,
+    cancelCurrentPaperMapFeedback,
+    cancelCurrentQaFeedback,
+    clearParsedContent,
+    setActivePaperId,
+  ]);
 
   const cancelCurrentQaFeedback = useCallback(() => {
     invalidateQaRequests();
@@ -236,7 +256,7 @@ export default function HomePage() {
         setPaperPages([]);
         setPaperChunks([]);
         setContentErrorMessage(
-          getUserErrorMessage(error, "加载页面与段落预览失败。"),
+          getUserErrorMessage(error, "加载论文内容失败，请稍后重试。"),
         );
       } finally {
         if (selectedPaperIdRef.current === paperId) {
@@ -370,22 +390,18 @@ export default function HomePage() {
           setActivePaperId(nextSelectedId);
           await loadPaperDetails(nextSelectedId, activeToken);
         } else {
-          setSelectedPaper(null);
-          setActivePaperId(null);
-          clearParsedContent();
+          clearSelectedPaperWorkspaceState();
         }
       } catch (error) {
         setPapers([]);
-        setSelectedPaper(null);
-        setActivePaperId(null);
-        clearParsedContent();
+        clearSelectedPaperWorkspaceState();
         setErrorMessage(getUserErrorMessage(error, "加载论文列表失败。"));
       } finally {
         setIsLoadingLibrary(false);
         setIsRefreshingLibrary(false);
       }
     },
-    [clearParsedContent, loadPaperDetails, setActivePaperId],
+    [clearSelectedPaperWorkspaceState, loadPaperDetails, setActivePaperId],
   );
 
   useEffect(() => {
@@ -520,9 +536,7 @@ export default function HomePage() {
     setToken(null);
     setTokenInput("");
     setPapers([]);
-    setSelectedPaper(null);
-    setActivePaperId(null);
-    clearParsedContent();
+    clearSelectedPaperWorkspaceState();
     setLibraryLoaded(false);
     setErrorMessage(null);
     setSuccessMessage(null);
@@ -572,10 +586,56 @@ export default function HomePage() {
       );
       await loadPapers(token, response.paper.id);
     } catch (error) {
-      setErrorMessage(getUserErrorMessage(error, "上传失败。"));
+      setErrorMessage(
+        getUserErrorMessage(error, "上传失败，请检查文件格式或稍后重试。"),
+      );
     } finally {
       setIsUploading(false);
       event.target.value = "";
+    }
+  }
+
+  async function handleDeletePaper(paperId: string) {
+    if (!token || deletingPaperId) {
+      return;
+    }
+
+    const targetPaper =
+      papers.find((paper) => paper.id === paperId) ??
+      (selectedPaper?.id === paperId ? selectedPaper : null);
+
+    if (!targetPaper) {
+      setErrorMessage("论文不存在或已删除。");
+      return;
+    }
+
+    const confirmed = window.confirm("确定删除这篇论文吗？删除后不可恢复。");
+    if (!confirmed) {
+      return;
+    }
+
+    const isDeletingSelectedPaper = selectedPaperIdRef.current === paperId;
+    setDeletingPaperId(paperId);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      await deletePaper(token, paperId);
+      setPapers((currentPapers) =>
+        currentPapers.filter((paper) => paper.id !== paperId),
+      );
+
+      if (isDeletingSelectedPaper) {
+        clearSelectedPaperWorkspaceState();
+      }
+
+      setSuccessMessage(`已删除《${getPaperDisplayTitle(targetPaper)}》。`);
+    } catch (error) {
+      setErrorMessage(
+        getUserErrorMessage(error, "删除失败，请稍后重试。"),
+      );
+    } finally {
+      setDeletingPaperId(null);
     }
   }
 
@@ -643,7 +703,7 @@ export default function HomePage() {
       }
 
       setErrorMessage(
-        getUserErrorMessage(error, "准备 AI 检索失败。"),
+        getUserErrorMessage(error, "AI 检索准备失败，请稍后重试。"),
       );
     } finally {
       if (
@@ -663,7 +723,7 @@ export default function HomePage() {
 
     if (selectedPaper.embedding_status !== "ready") {
       setPaperMapErrorMessage(
-        "AI 检索准备完成后才可生成论文地图。",
+        "AI 检索尚未准备完成。",
       );
       return;
     }
@@ -705,7 +765,7 @@ export default function HomePage() {
       }
 
       setPaperMapErrorMessage(
-        getUserErrorMessage(error, "生成论文地图失败。"),
+        getUserErrorMessage(error, "论文地图生成失败，可以重试。"),
       );
     } finally {
       if (
@@ -721,19 +781,6 @@ export default function HomePage() {
   function handleQaQuestionChange(nextQuestion: string) {
     cancelCurrentQaFeedback();
     setQaQuestion(nextQuestion);
-  }
-
-  function handleQaRetrievalModeChange(nextMode: RetrievalMode) {
-    cancelCurrentQaFeedback();
-    setQaRetrievalMode(nextMode);
-  }
-
-  function handleQaTopKChange(nextTopK: number) {
-    cancelCurrentQaFeedback();
-    const normalized = Number.isFinite(nextTopK)
-      ? Math.min(Math.max(Math.trunc(nextTopK), 1), 10)
-      : 5;
-    setQaTopK(normalized);
   }
 
   function getAskDisabledReason(): string | null {
@@ -756,7 +803,7 @@ export default function HomePage() {
       return "当前论文暂不可提问。";
     }
     if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
-      return "正在准备 AI 检索，完成后可提问。";
+      return "AI 检索尚未准备完成。";
     }
     if (selectedPaper.embedding_status === "failed") {
       return (
@@ -765,7 +812,7 @@ export default function HomePage() {
       );
     }
     if (selectedPaper.embedding_status !== "ready") {
-      return "请先准备 AI 检索。";
+      return "AI 检索尚未准备完成。";
     }
     if (!qaQuestion.trim()) {
       return "请输入问题。";
@@ -793,7 +840,7 @@ export default function HomePage() {
       return "当前论文暂不可生成论文地图。";
     }
     if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
-      return "正在准备 AI 检索，完成后可生成论文地图。";
+      return "AI 检索尚未准备完成。";
     }
     if (selectedPaper.embedding_status === "failed") {
       return (
@@ -802,7 +849,7 @@ export default function HomePage() {
       );
     }
     if (selectedPaper.embedding_status !== "ready") {
-      return "AI 检索准备完成后才可生成论文地图。";
+      return "AI 检索尚未准备完成。";
     }
     return null;
   }
@@ -825,7 +872,7 @@ export default function HomePage() {
     if (!selectedPaper) {
       return {
         title: "请先选择论文",
-        message: "从左侧论文库选择一篇论文。",
+        message: "从左侧论文库选择一篇论文，或先上传 PDF。",
         tone: "default",
         canGenerateEmbeddings: false,
       };
@@ -949,7 +996,7 @@ export default function HomePage() {
       }
 
       setQaErrorMessage(
-        getUserErrorMessage(error, "生成回答失败。"),
+        getUserErrorMessage(error, "提问失败，请稍后重试。"),
       );
     } finally {
       if (
@@ -1012,6 +1059,8 @@ export default function HomePage() {
           selectedPaperId={selectedPaperId}
           onSelectPaper={(paperId) => void handlePaperSelection(paperId)}
           onRefreshLibrary={() => void handleRefreshLibrary()}
+          deletingPaperId={deletingPaperId}
+          onDeletePaper={(paperId) => void handleDeletePaper(paperId)}
         />
       }
       centerPanel={
@@ -1035,8 +1084,6 @@ export default function HomePage() {
           paperMapNotGenerated={paperMapNotGenerated}
           paperMapDisabledReason={getPaperMapDisabledReason()}
           qaQuestion={qaQuestion}
-          qaRetrievalMode={qaRetrievalMode}
-          qaTopK={qaTopK}
           isAsking={isAsking}
           qaAnswer={qaAnswer}
           qaErrorMessage={qaErrorMessage}
@@ -1044,8 +1091,6 @@ export default function HomePage() {
           askReadiness={getAskReadinessState()}
           isStartingEmbeddings={isStartingEmbeddings}
           onQuestionChange={handleQaQuestionChange}
-          onRetrievalModeChange={handleQaRetrievalModeChange}
-          onTopKChange={handleQaTopKChange}
           onGenerateEmbeddings={() => void handleGenerateEmbeddings()}
           onGeneratePaperMap={() => void handleGeneratePaperMap()}
           onSubmitQuestion={() => void handleAskQuestion()}

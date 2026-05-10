@@ -2,7 +2,7 @@ import { CitationList } from "@/components/CitationList";
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { EvidenceDetails } from "@/components/EvidenceDetails";
 import { PaperMapSectionCard } from "@/components/PaperMapSectionCard";
-import { formatPageRange, formatScore, formatTimestamp } from "@/lib/format";
+import { formatPageRange, formatTimestamp } from "@/lib/format";
 import type { PaperMapResponse } from "@/lib/types";
 
 type PaperMapPanelProps = {
@@ -13,6 +13,31 @@ type PaperMapPanelProps = {
   paperMapDisabledReason: string | null;
   onGeneratePaperMap: () => void;
 };
+
+function formatTraceTaskLabel(taskName: string): string {
+  if (taskName === "overview") {
+    return "总体概览";
+  }
+  if (taskName === "research_problem") {
+    return "研究问题";
+  }
+  if (taskName === "contributions") {
+    return "核心贡献";
+  }
+  if (taskName === "method_pipeline") {
+    return "方法流程";
+  }
+  if (taskName === "experiments") {
+    return "实验与结论";
+  }
+  if (taskName === "limitations") {
+    return "局限性";
+  }
+  if (taskName === "reading_path") {
+    return "阅读建议";
+  }
+  return taskName.replaceAll("_", " ");
+}
 
 export function PaperMapPanel({
   paperMap,
@@ -32,22 +57,11 @@ export function PaperMapPanel({
 
       {paperMap?.status === "generated" ? (
         <div className="assistant-results-stack">
-          <section className="surface-card paper-map-status-card">
-            <div className="answer-card-header">
-              <div>
-                <h3>论文地图</h3>
-              </div>
-            </div>
-            <div className="answer-meta">
-              <span>
-                生成时间{" "}
-                {paperMap.generated_at
-                  ? formatTimestamp(paperMap.generated_at)
-                  : "未记录"}
-              </span>
-              <span>{paperMap.citations.length} 条引用</span>
-            </div>
-          </section>
+          <p className="panel-note">
+            {paperMap.generated_at
+              ? `生成时间 ${formatTimestamp(paperMap.generated_at)}`
+              : "已生成论文地图"}
+          </p>
 
           <div className="paper-map-section-grid">
             <PaperMapSectionCard section={paperMap.one_sentence_summary} hero />
@@ -61,7 +75,7 @@ export function PaperMapPanel({
             <section className="surface-card paper-map-section-card">
               <div className="preview-card-header">
                 <h3>关键术语</h3>
-                <span className="chip muted">{paperMap.key_terms.length} 项</span>
+                <span className="panel-note">{paperMap.key_terms.length} 项</span>
               </div>
 
               {paperMap.key_terms.length > 0 ? (
@@ -93,15 +107,12 @@ export function PaperMapPanel({
           </div>
 
           <CitationList
-            eyebrow="引用来源"
             title="引用来源"
-            subtitle="来自当前论文"
             citations={paperMap.citations}
             emptyMessage="当前论文地图暂无引用来源。"
           />
 
           <EvidenceDetails
-            eyebrow="生成依据"
             title="生成依据"
             subtitle="技术详情"
           >
@@ -113,22 +124,13 @@ export function PaperMapPanel({
                     className="preview-entry"
                   >
                     <div className="preview-meta-line">
-                      <strong>{traceItem.task_name.replaceAll("_", " ")}</strong>
+                      <strong>{formatTraceTaskLabel(traceItem.task_name)}</strong>
                       <span>{formatPageRange(traceItem.page_start, traceItem.page_end)}</span>
                     </div>
                     <div className="chunk-submeta technical-submeta">
                       <span>{traceItem.query}</span>
-                      <span>段落 {traceItem.chunk_index + 1}</span>
-                      <span>排序 {traceItem.rank}</span>
                       {traceItem.citation_id ? <span>{traceItem.citation_id}</span> : null}
                       {traceItem.section ? <span>{traceItem.section}</span> : null}
-                      <span>证据分数 {formatScore(traceItem.final_score)}</span>
-                      {traceItem.vector_score !== null ? (
-                        <span>语义 {formatScore(traceItem.vector_score)}</span>
-                      ) : null}
-                      {traceItem.lexical_score !== null ? (
-                        <span>关键词 {formatScore(traceItem.lexical_score)}</span>
-                      ) : null}
                     </div>
                   </article>
                 ))}
@@ -140,8 +142,7 @@ export function PaperMapPanel({
         </div>
       ) : paperMap?.status === "failed" ? (
         <section className="surface-card generate-map-card answer-card-warning">
-          <h3>论文地图生成失败</h3>
-          <p>可重新生成论文地图。</p>
+          <h3>论文地图生成失败，可以重试。</h3>
           <div className="assistant-actions-row">
             <button
               type="button"
@@ -155,13 +156,12 @@ export function PaperMapPanel({
         </section>
       ) : isGeneratingPaperMap ? (
         <section className="surface-card generate-map-card">
-          <h3>正在生成论文地图</h3>
-          <p>请稍候。</p>
+          <h3>正在生成论文地图...</h3>
         </section>
-      ) : paperMapNotGenerated ? (
+      ) : paperMapNotGenerated || !paperMap ? (
         <section className="surface-card generate-map-card">
           <h3>生成论文地图</h3>
-          <p>生成结构化阅读指引。</p>
+          <p>生成基于论文证据的阅读指引。</p>
           <div className="assistant-actions-row">
             <button
               type="button"
@@ -176,22 +176,7 @@ export function PaperMapPanel({
             <p className="form-hint secondary-note">{paperMapDisabledReason}</p>
           ) : null}
         </section>
-      ) : (
-        <section className="surface-card generate-map-card">
-          <h3>生成论文地图</h3>
-          <p>生成后可查看论文摘要、贡献与方法结构。</p>
-          <div className="assistant-actions-row">
-            <button
-              type="button"
-              className="primary-action"
-              onClick={onGeneratePaperMap}
-              disabled={Boolean(paperMapDisabledReason) || isGeneratingPaperMap}
-            >
-              生成论文地图
-            </button>
-          </div>
-        </section>
-      )}
+      ) : null}
     </div>
   );
 }

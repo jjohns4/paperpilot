@@ -13,7 +13,9 @@ type LibrarySidebarProps = {
   isRefreshingLibrary: boolean;
   papers: Paper[];
   selectedPaperId: string | null;
+  deletingPaperId: string | null;
   onSelectPaper: (paperId: string) => void;
+  onDeletePaper: (paperId: string) => void;
   onRefreshLibrary: () => void;
 };
 
@@ -26,7 +28,9 @@ export function LibrarySidebar({
   isRefreshingLibrary,
   papers,
   selectedPaperId,
+  deletingPaperId,
   onSelectPaper,
+  onDeletePaper,
   onRefreshLibrary,
 }: LibrarySidebarProps) {
   return (
@@ -68,7 +72,9 @@ export function LibrarySidebar({
       <PaperList
         papers={papers}
         selectedPaperId={selectedPaperId}
+        deletingPaperId={deletingPaperId}
         onSelectPaper={onSelectPaper}
+        onDeletePaper={onDeletePaper}
       />
     </aside>
   );

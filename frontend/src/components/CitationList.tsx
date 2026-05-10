@@ -9,28 +9,20 @@ type CitationItem = {
 };
 
 type CitationListProps = {
-  eyebrow: string;
   title: string;
-  subtitle: string;
   citations: CitationItem[];
   emptyMessage: string;
 };
 
 export function CitationList({
-  eyebrow,
   title,
-  subtitle,
   citations,
   emptyMessage,
 }: CitationListProps) {
   return (
     <section className="surface-card source-list-card">
       <div className="preview-card-header">
-        <div>
-          <p className="section-kicker subtle-kicker">{eyebrow}</p>
-          <h3>{title}</h3>
-        </div>
-        <span className="panel-note">{subtitle}</span>
+        <h3>{title}</h3>
       </div>
 
       {citations.length > 0 ? (

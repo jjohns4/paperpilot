@@ -3,12 +3,7 @@ import { useState } from "react";
 import { AskPanel } from "@/components/AskPanel";
 import { PaperMapPanel } from "@/components/PaperMapPanel";
 import { ReadinessCard } from "@/components/ReadinessCard";
-import type {
-  Paper,
-  PaperMapResponse,
-  QAAnswer,
-  RetrievalMode,
-} from "@/lib/types";
+import type { Paper, PaperMapResponse, QAAnswer } from "@/lib/types";
 
 type AskReadiness = {
   title: string;
@@ -25,8 +20,6 @@ type RightWorkspaceTabsProps = {
   paperMapNotGenerated: boolean;
   paperMapDisabledReason: string | null;
   qaQuestion: string;
-  qaRetrievalMode: RetrievalMode;
-  qaTopK: number;
   isAsking: boolean;
   qaAnswer: QAAnswer | null;
   qaErrorMessage: string | null;
@@ -34,8 +27,6 @@ type RightWorkspaceTabsProps = {
   askReadiness: AskReadiness;
   isStartingEmbeddings: boolean;
   onQuestionChange: (value: string) => void;
-  onRetrievalModeChange: (value: RetrievalMode) => void;
-  onTopKChange: (value: number) => void;
   onGenerateEmbeddings: () => void;
   onGeneratePaperMap: () => void;
   onSubmitQuestion: () => void;
@@ -56,8 +47,6 @@ export function RightWorkspaceTabs({
   paperMapNotGenerated,
   paperMapDisabledReason,
   qaQuestion,
-  qaRetrievalMode,
-  qaTopK,
   isAsking,
   qaAnswer,
   qaErrorMessage,
@@ -65,8 +54,6 @@ export function RightWorkspaceTabs({
   askReadiness,
   isStartingEmbeddings,
   onQuestionChange,
-  onRetrievalModeChange,
-  onTopKChange,
   onGenerateEmbeddings,
   onGeneratePaperMap,
   onSubmitQuestion,
@@ -132,15 +119,11 @@ export function RightWorkspaceTabs({
             {activeTab === "ask" ? (
               <AskPanel
                 qaQuestion={qaQuestion}
-                qaRetrievalMode={qaRetrievalMode}
-                qaTopK={qaTopK}
                 isAsking={isAsking}
                 qaAnswer={qaAnswer}
                 qaErrorMessage={qaErrorMessage}
                 askDisabledReason={askDisabledReason}
                 onQuestionChange={onQuestionChange}
-                onRetrievalModeChange={onRetrievalModeChange}
-                onTopKChange={onTopKChange}
                 onSubmitQuestion={onSubmitQuestion}
               />
             ) : null}

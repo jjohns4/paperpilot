@@ -25,10 +25,10 @@ function translateSectionTitle(title: string): string {
     return "方法流程";
   }
   if (normalized === "experiments") {
-    return "实验设置";
+    return "实验与结论";
   }
-  if (normalized === "limitations") {
-    return "局限性";
+  if (normalized === "limitations" || normalized === "limitations and uncertainties") {
+    return "局限性与不确定点";
   }
   if (normalized === "suggested reading path" || normalized === "suggested reading") {
     return "阅读建议";
@@ -55,9 +55,7 @@ export function PaperMapSectionCard({
               </span>
             ))}
           </div>
-        ) : (
-          <span className="chip muted">引用较少</span>
-        )}
+        ) : null}
       </div>
 
       <p className={hero ? "paper-map-summary hero-summary" : "paper-map-summary"}>

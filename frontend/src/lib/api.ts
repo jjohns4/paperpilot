@@ -1,4 +1,5 @@
 import type {
+  PaperDeleteResponse,
   Paper,
   PaperChunksResponse,
   PaperListResponse,
@@ -91,6 +92,17 @@ export async function getPaper(token: string, paperId: string): Promise<Paper> {
     cache: "no-store",
   });
   return parseResponse<Paper>(response);
+}
+
+export async function deletePaper(
+  token: string,
+  paperId: string,
+): Promise<PaperDeleteResponse> {
+  const response = await fetch(`${API_BASE_URL}/api/papers/${paperId}`, {
+    method: "DELETE",
+    headers: buildProtectedHeaders(token),
+  });
+  return parseResponse<PaperDeleteResponse>(response);
 }
 
 export async function listPaperPages(
