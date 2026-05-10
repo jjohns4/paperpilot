@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.config import Settings
 from app.providers.paper_map_provider import (
     PaperMapProviderResult,
     PaperMapProviderConfigurationError,
@@ -102,13 +103,12 @@ class _RaisingPaperMapProvider:
 def _make_settings(**overrides):
     base = {
         "paper_map_provider": "mock",
-        "paper_map_model": "gpt-5.4-mini",
+        "paper_map_model": "qwen-plus",
         "paper_map_retrieval_mode": "hybrid",
         "paper_map_top_k_per_query": 3,
         "paper_map_max_evidence_chunks": 12,
         "paper_map_max_context_chars": 12000,
         "paper_map_temperature": 0.0,
-        "paper_map_reasoning_effort": "medium",
     }
     base.update(overrides)
     return SimpleNamespace(**base)
@@ -529,6 +529,38 @@ def test_paper_map_service_persists_failed_map_and_surfaces_provider_config_erro
     assert exc_info.value.status_code == 503
     assert len(paper_map_repository.failed_calls) == 1
     assert paper_map_repository.failed_calls[0]["error_message"] == "PAPER_MAP_PROVIDER is not configured."
+
+
+def test_paper_map_service_defers_missing_dashscope_key_failure_until_provider_use() -> None:
+    paper = _make_paper()
+    service = PaperMapService(
+        session=SimpleNamespace(),
+        settings=Settings(
+            _env_file=None,
+            paper_map_provider="dashscope",
+            dashscope_api_key=None,
+        ),
+        retrieval_service=_FakeRetrievalService(
+            {
+                PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+                    paper.id,
+                    PaperMapService.RETRIEVAL_TASKS["overview"],
+                    [_retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence")],
+                )
+            }
+        ),
+        paper_repository=_FakePaperRepository(paper),
+        paper_map_repository=_FakePaperMapRepository(),
+    )
+
+    with pytest.raises(PaperMapServiceError) as exc_info:
+        service.generate(paper.id)
+
+    assert exc_info.value.code == "paper_map_provider_unavailable"
+    assert (
+        str(exc_info.value)
+        == "DASHSCOPE_API_KEY is required when PAPER_MAP_PROVIDER=dashscope."
+    )
 
 
 def test_paper_map_service_persists_failed_map_and_surfaces_provider_generation_errors() -> None:

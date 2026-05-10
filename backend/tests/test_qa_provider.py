@@ -6,8 +6,8 @@ from types import ModuleType, SimpleNamespace
 from pydantic import SecretStr
 
 from app.providers.qa_provider import (
+    DashScopeQAProvider,
     MockQAProvider,
-    OpenAIQAProvider,
     QAEvidenceBlock,
     QAProviderConfigurationError,
 )
@@ -37,16 +37,16 @@ def test_mock_qa_provider_is_deterministic() -> None:
     assert first.cited_citation_ids == ["[1]"]
 
 
-def test_openai_qa_provider_requires_api_key() -> None:
+def test_dashscope_qa_provider_requires_api_key() -> None:
     try:
-        OpenAIQAProvider(
+        DashScopeQAProvider(
             api_key=SecretStr(""),
-            model_name="gpt-5.4-mini",
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model_name="qwen-plus",
             temperature=0.0,
-            reasoning_effort="low",
         )
     except QAProviderConfigurationError as exc:
-        assert "OPENAI_API_KEY" in str(exc)
+        assert str(exc) == "DASHSCOPE_API_KEY is required when QA_PROVIDER=dashscope."
     else:
         raise AssertionError("Expected missing API key to raise configuration error.")
 
@@ -94,30 +94,37 @@ def test_build_qa_messages_require_chinese_grounded_answers() -> None:
     assert "证据片段" in user_prompt
 
 
-def test_openai_qa_provider_uses_strict_structured_output(monkeypatch) -> None:
+def test_dashscope_qa_provider_uses_chat_completions_json_output(monkeypatch) -> None:
     captured_calls: list[dict] = []
+    captured_client_kwargs: list[dict] = []
 
-    class FakeResponses:
+    class FakeChatCompletions:
         def create(self, **kwargs):
             captured_calls.append(kwargs)
             return SimpleNamespace(
-                output_text='{"answer":"Grounded answer [1]","unsupported":false,"citations":["[1]"]}'
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"answer":"Grounded answer [1]","unsupported":false,"citations":["[1]"]}'
+                        )
+                    )
+                ]
             )
 
     class FakeOpenAI:
-        def __init__(self, *, api_key: str) -> None:
-            self.api_key = api_key
-            self.responses = FakeResponses()
+        def __init__(self, **kwargs) -> None:
+            captured_client_kwargs.append(kwargs)
+            self.chat = SimpleNamespace(completions=FakeChatCompletions())
 
     fake_module = ModuleType("openai")
     fake_module.OpenAI = FakeOpenAI
     monkeypatch.setitem(sys.modules, "openai", fake_module)
 
-    provider = OpenAIQAProvider(
+    provider = DashScopeQAProvider(
         api_key=SecretStr("test-key"),
-        model_name="gpt-5.4-mini",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="qwen-plus",
         temperature=0.0,
-        reasoning_effort="low",
     )
 
     result = provider.generate_answer(
@@ -136,5 +143,12 @@ def test_openai_qa_provider_uses_strict_structured_output(monkeypatch) -> None:
     )
 
     assert result.cited_citation_ids == ["[1]"]
+    assert captured_client_kwargs == [
+        {
+            "api_key": "test-key",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        }
+    ]
     assert captured_calls
-    assert captured_calls[0]["text"]["format"]["strict"] is True
+    assert captured_calls[0]["response_format"] == {"type": "json_object"}
+    assert captured_calls[0]["model"] == "qwen-plus"

@@ -12,7 +12,6 @@ from pydantic import SecretStr
 from app.core.config import Settings
 from app.rag.paper_map_prompting import (
     PAPER_MAP_INSUFFICIENT_TEXT,
-    PAPER_MAP_SECTION_KEYS,
     build_paper_map_messages,
 )
 
@@ -109,6 +108,30 @@ def _normalize_citation_ids(values: object) -> list[str]:
     if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
         raise PaperMapProviderError("Paper Map provider returned invalid citation ids.")
     return list(values)
+
+
+def _resolve_api_key(api_key: SecretStr | str | None) -> str:
+    if isinstance(api_key, SecretStr):
+        return api_key.get_secret_value().strip()
+    return str(api_key or "").strip()
+
+
+def _extract_message_content(content: object) -> str:
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            text_value = getattr(item, "text", None)
+            if isinstance(text_value, str):
+                parts.append(text_value)
+                continue
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "".join(parts)
+
+    return ""
 
 
 def _parse_section(section_key: str, payload: object) -> PaperMapProviderSection:
@@ -328,37 +351,38 @@ class MockPaperMapProvider:
         )
 
 
-class OpenAIPaperMapProvider:
-    """OpenAI-backed provider for structured Paper Map generation."""
+class _OpenAICompatiblePaperMapProvider:
+    """Shared Paper Map provider for OpenAI-compatible chat completion APIs."""
 
     def __init__(
         self,
         api_key: SecretStr | str | None,
+        base_url: str | None,
         model_name: str,
         temperature: float,
-        reasoning_effort: str,
+        missing_key_message: str,
+        provider_label: str,
     ) -> None:
-        if isinstance(api_key, SecretStr):
-            resolved_api_key = api_key.get_secret_value().strip()
-        else:
-            resolved_api_key = str(api_key or "").strip()
+        resolved_api_key = _resolve_api_key(api_key)
 
         if not resolved_api_key:
-            raise PaperMapProviderConfigurationError(
-                "OPENAI_API_KEY must be configured when PAPER_MAP_PROVIDER=openai.",
-            )
+            raise PaperMapProviderConfigurationError(missing_key_message)
 
         try:
             from openai import OpenAI
         except ImportError as exc:
             raise PaperMapProviderConfigurationError(
-                "The openai package is required when PAPER_MAP_PROVIDER=openai.",
+                f"The openai package is required when PAPER_MAP_PROVIDER={provider_label}.",
             ) from exc
+
+        client_kwargs = {"api_key": resolved_api_key}
+        if base_url is not None:
+            client_kwargs["base_url"] = base_url
 
         self.model_name = model_name
         self.temperature = temperature
-        self.reasoning_effort = reasoning_effort
-        self._client = OpenAI(api_key=resolved_api_key)
+        self.provider_label = provider_label
+        self._client = OpenAI(**client_kwargs)
 
     def generate_map(
         self,
@@ -374,77 +398,15 @@ class OpenAIPaperMapProvider:
             retrieval_trace=retrieval_trace,
             section_titles=section_titles,
         )
-        section_schema = {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string"},
-                "summary": {"type": "string"},
-                "items": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "text": {"type": "string"},
-                            "citation_ids": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                            },
-                        },
-                        "required": ["text", "citation_ids"],
-                        "additionalProperties": False,
-                    },
-                },
-                "citation_ids": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                },
-            },
-            "required": ["title", "summary", "items", "citation_ids"],
-            "additionalProperties": False,
-        }
-        schema = {
-            "type": "object",
-            "properties": {
-                section_key: section_schema for section_key in PAPER_MAP_SECTION_KEYS
-            }
-            | {
-                "key_terms": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "text": {"type": "string"},
-                            "citation_ids": {
-                                "type": "array",
-                                "items": {"type": "string"},
-                            },
-                        },
-                        "required": ["text", "citation_ids"],
-                        "additionalProperties": False,
-                    },
-                }
-            },
-            "required": PAPER_MAP_SECTION_KEYS + ["key_terms"],
-            "additionalProperties": False,
-        }
-
         try:
-            response = self._client.responses.create(
+            response = self._client.chat.completions.create(
                 model=self.model_name,
                 temperature=self.temperature,
-                reasoning={"effort": self.reasoning_effort},
-                input=[
+                messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": "paperpilot_paper_map",
-                        "schema": schema,
-                        "strict": True,
-                    }
-                },
+                response_format={"type": "json_object"},
             )
         except Exception as exc:
             lowered = str(exc).lower()
@@ -461,12 +423,12 @@ class OpenAIPaperMapProvider:
             ):
                 raise PaperMapProviderConfigurationError(
                     f"Paper Map model '{self.model_name}' is unavailable or not permitted. "
-                    "Confirm PAPER_MAP_MODEL and OpenAI model access.",
+                    f"Confirm PAPER_MAP_MODEL and {self.provider_label.title()} model access.",
                 ) from exc
             raise PaperMapProviderError(f"Paper Map provider call failed: {exc}") from exc
 
         try:
-            payload = json.loads(response.output_text)
+            payload = json.loads(_extract_message_content(response.choices[0].message.content))
         except Exception as exc:
             raise PaperMapProviderError(
                 "Paper Map provider returned invalid JSON output.",
@@ -475,18 +437,65 @@ class OpenAIPaperMapProvider:
         return _provider_result_from_payload(payload)
 
 
+class DashScopePaperMapProvider(_OpenAICompatiblePaperMapProvider):
+    """DashScope/Qwen-backed provider for structured Paper Map generation."""
+
+    def __init__(
+        self,
+        api_key: SecretStr | str | None,
+        base_url: str,
+        model_name: str,
+        temperature: float,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            base_url=base_url,
+            model_name=model_name,
+            temperature=temperature,
+            missing_key_message=(
+                "DASHSCOPE_API_KEY is required when PAPER_MAP_PROVIDER=dashscope."
+            ),
+            provider_label="dashscope",
+        )
+
+
+class OpenAIPaperMapProvider(_OpenAICompatiblePaperMapProvider):
+    """Optional OpenAI Paper Map compatibility provider."""
+
+    def __init__(
+        self,
+        api_key: SecretStr | str | None,
+        model_name: str,
+        temperature: float,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            base_url=None,
+            model_name=model_name,
+            temperature=temperature,
+            missing_key_message="OPENAI_API_KEY must be configured when PAPER_MAP_PROVIDER=openai.",
+            provider_label="openai",
+        )
+
+
 def get_paper_map_provider(settings: Settings) -> PaperMapProvider:
     """Instantiate the configured Paper Map provider."""
 
     provider_name = settings.paper_map_provider.strip().lower()
     if provider_name == "mock":
         return MockPaperMapProvider()
+    if provider_name == "dashscope":
+        return DashScopePaperMapProvider(
+            api_key=settings.dashscope_api_key,
+            base_url=settings.dashscope_base_url,
+            model_name=settings.paper_map_model,
+            temperature=settings.paper_map_temperature,
+        )
     if provider_name == "openai":
         return OpenAIPaperMapProvider(
             api_key=settings.openai_api_key,
             model_name=settings.paper_map_model,
             temperature=settings.paper_map_temperature,
-            reasoning_effort=settings.paper_map_reasoning_effort,
         )
     raise PaperMapProviderConfigurationError(
         f"Unsupported PAPER_MAP_PROVIDER value: {settings.paper_map_provider}",

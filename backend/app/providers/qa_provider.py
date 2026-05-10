@@ -60,6 +60,30 @@ def _tokenize(text: str) -> set[str]:
     return {token for token in re.findall(r"[a-z0-9]+", text.lower()) if len(token) > 2}
 
 
+def _resolve_api_key(api_key: SecretStr | str | None) -> str:
+    if isinstance(api_key, SecretStr):
+        return api_key.get_secret_value().strip()
+    return str(api_key or "").strip()
+
+
+def _extract_message_content(content: object) -> str:
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            text_value = getattr(item, "text", None)
+            if isinstance(text_value, str):
+                parts.append(text_value)
+                continue
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "".join(parts)
+
+    return ""
+
+
 class MockQAProvider:
     """Deterministic offline QA provider for tests and local development."""
 
@@ -106,37 +130,38 @@ class MockQAProvider:
         )
 
 
-class OpenAIQAProvider:
-    """OpenAI-backed QA provider using the configured answer model."""
+class _OpenAICompatibleQAProvider:
+    """Shared QA provider for OpenAI-compatible chat completion APIs."""
 
     def __init__(
         self,
         api_key: SecretStr | str | None,
+        base_url: str | None,
         model_name: str,
         temperature: float,
-        reasoning_effort: str,
+        missing_key_message: str,
+        provider_label: str,
     ) -> None:
-        if isinstance(api_key, SecretStr):
-            resolved_api_key = api_key.get_secret_value().strip()
-        else:
-            resolved_api_key = str(api_key or "").strip()
+        resolved_api_key = _resolve_api_key(api_key)
 
         if not resolved_api_key:
-            raise QAProviderConfigurationError(
-                "OPENAI_API_KEY must be configured when QA_PROVIDER=openai.",
-            )
+            raise QAProviderConfigurationError(missing_key_message)
 
         try:
             from openai import OpenAI
         except ImportError as exc:
             raise QAProviderConfigurationError(
-                "The openai package is required when QA_PROVIDER=openai.",
+                f"The openai package is required when QA_PROVIDER={provider_label}.",
             ) from exc
+
+        client_kwargs = {"api_key": resolved_api_key}
+        if base_url is not None:
+            client_kwargs["base_url"] = base_url
 
         self.model_name = model_name
         self.temperature = temperature
-        self.reasoning_effort = reasoning_effort
-        self._client = OpenAI(api_key=resolved_api_key)
+        self.provider_label = provider_label
+        self._client = OpenAI(**client_kwargs)
 
     def generate_answer(
         self,
@@ -144,37 +169,16 @@ class OpenAIQAProvider:
         evidence_blocks: list[QAEvidenceBlock],
     ) -> QAProviderResult:
         system_prompt, user_prompt = build_qa_messages(question, evidence_blocks)
-        schema = {
-            "type": "object",
-            "properties": {
-                "answer": {"type": "string"},
-                "unsupported": {"type": "boolean"},
-                "citations": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                },
-            },
-            "required": ["answer", "unsupported", "citations"],
-            "additionalProperties": False,
-        }
 
         try:
-            response = self._client.responses.create(
+            response = self._client.chat.completions.create(
                 model=self.model_name,
                 temperature=self.temperature,
-                reasoning={"effort": self.reasoning_effort},
-                input=[
+                messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": "paperpilot_grounded_answer",
-                        "schema": schema,
-                        "strict": True,
-                    }
-                },
+                response_format={"type": "json_object"},
             )
         except Exception as exc:
             lowered = str(exc).lower()
@@ -191,12 +195,12 @@ class OpenAIQAProvider:
             ):
                 raise QAProviderConfigurationError(
                     f"QA model '{self.model_name}' is unavailable or not permitted. "
-                    "Confirm QA_MODEL and OpenAI model access.",
+                    f"Confirm QA_MODEL and {self.provider_label.title()} model access.",
                 ) from exc
             raise QAProviderError(f"QA provider call failed: {exc}") from exc
 
         try:
-            payload = json.loads(response.output_text)
+            payload = json.loads(_extract_message_content(response.choices[0].message.content))
         except Exception as exc:
             raise QAProviderError("QA provider returned invalid JSON output.") from exc
 
@@ -219,18 +223,63 @@ class OpenAIQAProvider:
         )
 
 
+class DashScopeQAProvider(_OpenAICompatibleQAProvider):
+    """DashScope/Qwen-backed QA provider using OpenAI-compatible chat completions."""
+
+    def __init__(
+        self,
+        api_key: SecretStr | str | None,
+        base_url: str,
+        model_name: str,
+        temperature: float,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            base_url=base_url,
+            model_name=model_name,
+            temperature=temperature,
+            missing_key_message="DASHSCOPE_API_KEY is required when QA_PROVIDER=dashscope.",
+            provider_label="dashscope",
+        )
+
+
+class OpenAIQAProvider(_OpenAICompatibleQAProvider):
+    """Optional OpenAI QA compatibility provider."""
+
+    def __init__(
+        self,
+        api_key: SecretStr | str | None,
+        model_name: str,
+        temperature: float,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            base_url=None,
+            model_name=model_name,
+            temperature=temperature,
+            missing_key_message="OPENAI_API_KEY must be configured when QA_PROVIDER=openai.",
+            provider_label="openai",
+        )
+
+
 def get_qa_provider(settings: Settings) -> QAProvider:
     """Instantiate the configured QA provider."""
 
     provider_name = settings.qa_provider.strip().lower()
     if provider_name == "mock":
         return MockQAProvider()
+    if provider_name == "dashscope":
+        return DashScopeQAProvider(
+            api_key=settings.dashscope_api_key,
+            base_url=settings.dashscope_base_url,
+            model_name=settings.qa_model,
+            temperature=settings.qa_temperature,
+        )
     if provider_name == "openai":
         return OpenAIQAProvider(
             api_key=settings.openai_api_key,
             model_name=settings.qa_model,
             temperature=settings.qa_temperature,
-            reasoning_effort=settings.qa_reasoning_effort,
         )
     raise QAProviderConfigurationError(
         f"Unsupported QA_PROVIDER value: {settings.qa_provider}",

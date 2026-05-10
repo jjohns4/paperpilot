@@ -32,7 +32,11 @@ class Settings(BaseSettings):
     )
     paperpilot_access_token: SecretStr | None = None
     upload_max_mb: int = 50
+    dashscope_api_key: SecretStr | None = None
+    dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    openai_api_key: SecretStr | None = None
     embedding_provider: str = "mock"
+    embedding_model: str = "text-embedding-v4"
     embedding_dimension: int = 1536
     embedding_batch_size: int = 32
     auto_embed_after_parse: bool = False
@@ -45,22 +49,17 @@ class Settings(BaseSettings):
     qa_max_context_chunks: int = 5
     qa_max_context_chars: int = 8000
     qa_model: str = Field(
-        default="gpt-5.4-mini",
+        default="qwen-plus",
         validation_alias=AliasChoices("QA_MODEL", "QA_ANSWER_MODEL"),
     )
     qa_temperature: float = 0.0
-    qa_reasoning_effort: str = "low"
     paper_map_provider: str = "mock"
-    paper_map_model: str = "gpt-5.4-mini"
+    paper_map_model: str = "qwen-plus"
     paper_map_retrieval_mode: str = "hybrid"
     paper_map_top_k_per_query: int = 3
     paper_map_max_evidence_chunks: int = 12
     paper_map_max_context_chars: int = 12000
     paper_map_temperature: float = 0.0
-    paper_map_reasoning_effort: str = "medium"
-    openai_api_key: SecretStr | None = None
-    openai_default_model: str = "gpt-5.4-mini"
-    openai_embedding_model: str = "text-embedding-3-small"
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
@@ -115,8 +114,8 @@ class Settings(BaseSettings):
         """Require a supported QA provider."""
 
         normalized = value.strip().lower()
-        if normalized not in {"mock", "openai"}:
-            raise ValueError("QA_PROVIDER must be 'mock' or 'openai'.")
+        if normalized not in {"mock", "dashscope", "openai"}:
+            raise ValueError("QA_PROVIDER must be 'mock', 'dashscope', or 'openai'.")
         return normalized
 
     @field_validator("paper_map_provider")
@@ -125,8 +124,22 @@ class Settings(BaseSettings):
         """Require a supported Paper Map provider."""
 
         normalized = value.strip().lower()
-        if normalized not in {"mock", "openai"}:
-            raise ValueError("PAPER_MAP_PROVIDER must be 'mock' or 'openai'.")
+        if normalized not in {"mock", "dashscope", "openai"}:
+            raise ValueError(
+                "PAPER_MAP_PROVIDER must be 'mock', 'dashscope', or 'openai'."
+            )
+        return normalized
+
+    @field_validator("embedding_provider")
+    @classmethod
+    def validate_embedding_provider(cls, value: str) -> str:
+        """Require a supported embedding provider."""
+
+        normalized = value.strip().lower()
+        if normalized not in {"mock", "dashscope", "openai"}:
+            raise ValueError(
+                "EMBEDDING_PROVIDER must be 'mock', 'dashscope', or 'openai'."
+            )
         return normalized
 
     @field_validator("paper_map_retrieval_mode")
@@ -138,18 +151,6 @@ class Settings(BaseSettings):
         if normalized not in {"hybrid", "vector", "lexical"}:
             raise ValueError(
                 "PAPER_MAP_RETRIEVAL_MODE must be 'hybrid', 'vector', or 'lexical'.",
-            )
-        return normalized
-
-    @field_validator("qa_reasoning_effort", "paper_map_reasoning_effort")
-    @classmethod
-    def validate_reasoning_effort(cls, value: str) -> str:
-        """Require a project-approved reasoning effort value."""
-
-        normalized = value.strip().lower()
-        if normalized not in {"low", "medium", "high"}:
-            raise ValueError(
-                "Project-allowed reasoning effort values are 'low', 'medium', or 'high'.",
             )
         return normalized
 

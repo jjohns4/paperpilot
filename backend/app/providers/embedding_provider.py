@@ -27,6 +27,12 @@ class EmbeddingProviderError(RuntimeError):
     """Raised when an embedding provider call fails or returns invalid data."""
 
 
+def _resolve_api_key(api_key: SecretStr | str | None) -> str:
+    if isinstance(api_key, SecretStr):
+        return api_key.get_secret_value().strip()
+    return str(api_key or "").strip()
+
+
 class MockEmbeddingProvider:
     """Deterministic offline embedding provider for tests and local development."""
 
@@ -49,33 +55,37 @@ class MockEmbeddingProvider:
         return vectors
 
 
-class OpenAIEmbeddingProvider:
-    """OpenAI-backed embedding provider using the configured embedding model."""
+class _OpenAICompatibleEmbeddingProvider:
+    """Shared embedding provider for OpenAI-compatible embedding APIs."""
 
     def __init__(
         self,
         api_key: SecretStr | str | None,
+        base_url: str | None,
         model_name: str,
+        dimension: int,
+        missing_key_message: str,
+        provider_label: str,
     ) -> None:
-        if isinstance(api_key, SecretStr):
-            resolved_api_key = api_key.get_secret_value().strip()
-        else:
-            resolved_api_key = str(api_key or "").strip()
+        resolved_api_key = _resolve_api_key(api_key)
 
         if not resolved_api_key:
-            raise EmbeddingProviderConfigurationError(
-                "OPENAI_API_KEY must be configured when EMBEDDING_PROVIDER=openai.",
-            )
+            raise EmbeddingProviderConfigurationError(missing_key_message)
 
         try:
             from openai import OpenAI
         except ImportError as exc:
             raise EmbeddingProviderConfigurationError(
-                "The openai package is required when EMBEDDING_PROVIDER=openai.",
+                f"The openai package is required when EMBEDDING_PROVIDER={provider_label}.",
             ) from exc
 
+        client_kwargs = {"api_key": resolved_api_key}
+        if base_url is not None:
+            client_kwargs["base_url"] = base_url
+
+        self.dimension = dimension
         self.model_name = model_name
-        self._client = OpenAI(api_key=resolved_api_key)
+        self._client = OpenAI(**client_kwargs)
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         if not texts:
@@ -85,6 +95,7 @@ class OpenAIEmbeddingProvider:
             response = self._client.embeddings.create(
                 model=self.model_name,
                 input=texts,
+                extra_body={"dimension": self.dimension},
             )
         except Exception as exc:
             raise EmbeddingProviderError(
@@ -96,7 +107,54 @@ class OpenAIEmbeddingProvider:
             raise EmbeddingProviderError(
                 "Embedding provider returned a mismatched number of vectors.",
             )
+        if any(len(vector) != self.dimension for vector in vectors):
+            raise EmbeddingProviderError(
+                f"Embedding dimension mismatch: expected {self.dimension}.",
+            )
         return vectors
+
+
+class DashScopeEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
+    """DashScope-backed embedding provider using OpenAI-compatible embeddings."""
+
+    def __init__(
+        self,
+        api_key: SecretStr | str | None,
+        base_url: str,
+        model_name: str,
+        dimension: int,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            base_url=base_url,
+            model_name=model_name,
+            dimension=dimension,
+            missing_key_message=(
+                "DASHSCOPE_API_KEY is required when EMBEDDING_PROVIDER=dashscope."
+            ),
+            provider_label="dashscope",
+        )
+
+
+class OpenAIEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
+    """Optional OpenAI embedding compatibility provider."""
+
+    def __init__(
+        self,
+        api_key: SecretStr | str | None,
+        model_name: str,
+        dimension: int,
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            base_url=None,
+            model_name=model_name,
+            dimension=dimension,
+            missing_key_message=(
+                "OPENAI_API_KEY must be configured when EMBEDDING_PROVIDER=openai."
+            ),
+            provider_label="openai",
+        )
 
 
 def get_embedding_provider(settings: Settings) -> EmbeddingProvider:
@@ -105,10 +163,18 @@ def get_embedding_provider(settings: Settings) -> EmbeddingProvider:
     provider_name = settings.embedding_provider.strip().lower()
     if provider_name == "mock":
         return MockEmbeddingProvider(settings.embedding_dimension)
+    if provider_name == "dashscope":
+        return DashScopeEmbeddingProvider(
+            api_key=settings.dashscope_api_key,
+            base_url=settings.dashscope_base_url,
+            model_name=settings.embedding_model,
+            dimension=settings.embedding_dimension,
+        )
     if provider_name == "openai":
         return OpenAIEmbeddingProvider(
             api_key=settings.openai_api_key,
-            model_name=settings.openai_embedding_model,
+            model_name=settings.embedding_model,
+            dimension=settings.embedding_dimension,
         )
     raise EmbeddingProviderConfigurationError(
         f"Unsupported EMBEDDING_PROVIDER value: {settings.embedding_provider}",

@@ -1,13 +1,16 @@
 """Unit tests for embedding providers."""
 
+import sys
+from types import ModuleType, SimpleNamespace
+
 import pytest
 from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
 from app.providers.embedding_provider import (
+    DashScopeEmbeddingProvider,
     EmbeddingProviderConfigurationError,
     MockEmbeddingProvider,
-    OpenAIEmbeddingProvider,
     get_embedding_provider,
 )
 
@@ -38,13 +41,64 @@ def test_get_embedding_provider_uses_schema_locked_dimension() -> None:
     assert len(vector) == 1536
 
 
-def test_openai_embedding_provider_requires_api_key() -> None:
+def test_dashscope_embedding_provider_requires_api_key() -> None:
     try:
-        OpenAIEmbeddingProvider(api_key=SecretStr(""), model_name="text-embedding-3-small")
+        DashScopeEmbeddingProvider(
+            api_key=SecretStr(""),
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model_name="text-embedding-v4",
+            dimension=1536,
+        )
     except EmbeddingProviderConfigurationError as exc:
-        assert "OPENAI_API_KEY" in str(exc)
+        assert str(exc) == "DASHSCOPE_API_KEY is required when EMBEDDING_PROVIDER=dashscope."
     else:
         raise AssertionError("Expected missing API key to raise configuration error.")
+
+
+def test_dashscope_embedding_provider_sends_schema_locked_dimension(monkeypatch) -> None:
+    captured_client_kwargs: list[dict] = []
+    captured_calls: list[dict] = []
+
+    class FakeEmbeddings:
+        def create(self, **kwargs):
+            captured_calls.append(kwargs)
+            return SimpleNamespace(
+                data=[SimpleNamespace(embedding=[0.1] * 1536)],
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            captured_client_kwargs.append(kwargs)
+            self.embeddings = FakeEmbeddings()
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeEmbeddingProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="text-embedding-v4",
+        dimension=1536,
+    )
+
+    vectors = provider.embed_texts(["hello world"])
+
+    assert len(vectors) == 1
+    assert len(vectors[0]) == 1536
+    assert captured_client_kwargs == [
+        {
+            "api_key": "test-key",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        }
+    ]
+    assert captured_calls == [
+        {
+            "model": "text-embedding-v4",
+            "input": ["hello world"],
+            "extra_body": {"dimension": 1536},
+        }
+    ]
 
 
 def test_settings_reject_non_schema_locked_embedding_dimension() -> None:

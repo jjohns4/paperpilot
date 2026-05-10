@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.config import Settings
 from app.providers.qa_provider import QAProviderResult
 from app.schemas.paper import QARequest, RetrievedChunk, RetrievalResponse
 from app.rag.qa_prompting import UNSUPPORTED_ANSWER_TEXT
@@ -233,3 +234,22 @@ def test_qa_service_returns_unsupported_for_invalid_inline_citation_markers() ->
     assert answer.unsupported is True
     assert answer.answer == UNSUPPORTED_ANSWER_TEXT
     assert answer.citations == []
+
+
+def test_qa_service_defers_missing_dashscope_key_failure_until_provider_use() -> None:
+    chunks = [_retrieved_chunk(chunk_index=0, text="The method uses grounded retrieval.")]
+    service = QAService(
+        session=SimpleNamespace(),
+        settings=Settings(
+            _env_file=None,
+            qa_provider="dashscope",
+            dashscope_api_key=None,
+        ),
+        retrieval_service=_FakeRetrievalService(_retrieval_response(chunks)),
+    )
+
+    with pytest.raises(QAServiceError) as exc_info:
+        service.ask_question(uuid4(), QARequest(query="What method is used?"))
+
+    assert exc_info.value.code == "qa_provider_unavailable"
+    assert str(exc_info.value) == "DASHSCOPE_API_KEY is required when QA_PROVIDER=dashscope."

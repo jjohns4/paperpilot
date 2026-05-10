@@ -6,8 +6,8 @@ from types import ModuleType, SimpleNamespace
 from pydantic import SecretStr
 
 from app.providers.paper_map_provider import (
+    DashScopePaperMapProvider,
     MockPaperMapProvider,
-    OpenAIPaperMapProvider,
     PaperMapEvidenceBlock,
     PaperMapProviderConfigurationError,
     PaperMapTraceInput,
@@ -87,16 +87,19 @@ def test_mock_paper_map_provider_is_deterministic() -> None:
     assert "基于证据" in first.one_sentence_summary.summary
 
 
-def test_openai_paper_map_provider_requires_api_key() -> None:
+def test_dashscope_paper_map_provider_requires_api_key() -> None:
     try:
-        OpenAIPaperMapProvider(
+        DashScopePaperMapProvider(
             api_key=SecretStr(""),
-            model_name="gpt-5.4-mini",
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model_name="qwen-plus",
             temperature=0.0,
-            reasoning_effort="medium",
         )
     except PaperMapProviderConfigurationError as exc:
-        assert "OPENAI_API_KEY" in str(exc)
+        assert (
+            str(exc)
+            == "DASHSCOPE_API_KEY is required when PAPER_MAP_PROVIDER=dashscope."
+        )
     else:
         raise AssertionError("Expected missing API key to raise configuration error.")
 
@@ -200,40 +203,47 @@ def test_mock_paper_map_provider_output_can_be_converted_to_response_schema() ->
     assert response.status == "generated"
 
 
-def test_openai_paper_map_provider_uses_strict_structured_output(monkeypatch) -> None:
+def test_dashscope_paper_map_provider_uses_chat_completions_json_output(monkeypatch) -> None:
     captured_calls: list[dict] = []
+    captured_client_kwargs: list[dict] = []
 
-    class FakeResponses:
+    class FakeChatCompletions:
         def create(self, **kwargs):
             captured_calls.append(kwargs)
             return SimpleNamespace(
-                output_text=(
-                    '{"one_sentence_summary":{"title":"一句话总结","summary":"中文总结 [1]",'
-                    '"items":[],"citation_ids":["[1]"]},'
-                    '"research_problem":{"title":"研究问题","summary":"研究问题 [1]","items":[],"citation_ids":["[1]"]},'
-                    '"contributions":{"title":"核心贡献","summary":"核心贡献 [1]","items":[],"citation_ids":["[1]"]},'
-                    '"method_pipeline":{"title":"方法流程","summary":"方法流程 [1]","items":[],"citation_ids":["[1]"]},'
-                    '"experiments":{"title":"实验与结论","summary":"实验与结论 [1]","items":[],"citation_ids":["[1]"]},'
-                    '"limitations":{"title":"局限性与不确定点","summary":"局限性 [1]","items":[],"citation_ids":["[1]"]},'
-                    '"suggested_reading_path":{"title":"阅读建议","summary":"阅读建议 [1]","items":[],"citation_ids":["[1]"]},'
-                    '"key_terms":[{"text":"retrieval","citation_ids":["[1]"]}]}'
-                )
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=(
+                                '{"one_sentence_summary":{"title":"一句话总结","summary":"中文总结 [1]",'
+                                '"items":[],"citation_ids":["[1]"]},'
+                                '"research_problem":{"title":"研究问题","summary":"研究问题 [1]","items":[],"citation_ids":["[1]"]},'
+                                '"contributions":{"title":"核心贡献","summary":"核心贡献 [1]","items":[],"citation_ids":["[1]"]},'
+                                '"method_pipeline":{"title":"方法流程","summary":"方法流程 [1]","items":[],"citation_ids":["[1]"]},'
+                                '"experiments":{"title":"实验与结论","summary":"实验与结论 [1]","items":[],"citation_ids":["[1]"]},'
+                                '"limitations":{"title":"局限性与不确定点","summary":"局限性 [1]","items":[],"citation_ids":["[1]"]},'
+                                '"suggested_reading_path":{"title":"阅读建议","summary":"阅读建议 [1]","items":[],"citation_ids":["[1]"]},'
+                                '"key_terms":[{"text":"retrieval","citation_ids":["[1]"]}]}'
+                            )
+                        )
+                    )
+                ]
             )
 
     class FakeOpenAI:
-        def __init__(self, *, api_key: str) -> None:
-            self.api_key = api_key
-            self.responses = FakeResponses()
+        def __init__(self, **kwargs) -> None:
+            captured_client_kwargs.append(kwargs)
+            self.chat = SimpleNamespace(completions=FakeChatCompletions())
 
     fake_module = ModuleType("openai")
     fake_module.OpenAI = FakeOpenAI
     monkeypatch.setitem(sys.modules, "openai", fake_module)
 
-    provider = OpenAIPaperMapProvider(
+    provider = DashScopePaperMapProvider(
         api_key=SecretStr("test-key"),
-        model_name="gpt-5.4-mini",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="qwen-plus",
         temperature=0.0,
-        reasoning_effort="medium",
     )
 
     result = provider.generate_map(
@@ -252,8 +262,15 @@ def test_openai_paper_map_provider_uses_strict_structured_output(monkeypatch) ->
     )
 
     assert result.one_sentence_summary.citation_ids == ["[1]"]
+    assert captured_client_kwargs == [
+        {
+            "api_key": "test-key",
+            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        }
+    ]
     assert captured_calls
-    assert captured_calls[0]["text"]["format"]["strict"] is True
+    assert captured_calls[0]["response_format"] == {"type": "json_object"}
+    assert captured_calls[0]["model"] == "qwen-plus"
 
 
 def test_build_paper_map_messages_require_chinese_reading_guide() -> None:

@@ -1,6 +1,7 @@
 """External provider abstractions for PaperPilot backend."""
 
 from app.providers.embedding_provider import (
+    DashScopeEmbeddingProvider,
     EmbeddingProvider,
     EmbeddingProviderConfigurationError,
     EmbeddingProviderError,
@@ -9,6 +10,7 @@ from app.providers.embedding_provider import (
     get_embedding_provider,
 )
 from app.providers.qa_provider import (
+    DashScopeQAProvider,
     QAEvidenceBlock,
     QAProvider,
     QAProviderConfigurationError,
@@ -19,6 +21,7 @@ from app.providers.qa_provider import (
     get_qa_provider,
 )
 from app.providers.paper_map_provider import (
+    DashScopePaperMapProvider,
     MockPaperMapProvider,
     OpenAIPaperMapProvider,
     PaperMapEvidenceBlock,
@@ -36,6 +39,7 @@ __all__ = [
     "EmbeddingProvider",
     "EmbeddingProviderConfigurationError",
     "EmbeddingProviderError",
+    "DashScopeEmbeddingProvider",
     "MockEmbeddingProvider",
     "OpenAIEmbeddingProvider",
     "get_embedding_provider",
@@ -44,9 +48,11 @@ __all__ = [
     "QAProviderConfigurationError",
     "QAProviderError",
     "QAProviderResult",
+    "DashScopeQAProvider",
     "MockQAProvider",
     "OpenAIQAProvider",
     "get_qa_provider",
+    "DashScopePaperMapProvider",
     "MockPaperMapProvider",
     "OpenAIPaperMapProvider",
     "PaperMapEvidenceBlock",

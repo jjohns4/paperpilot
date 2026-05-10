@@ -114,15 +114,15 @@ def test_embedding_service_rejects_paper_not_ready() -> None:
     assert exc_info.value.status_code == 409
 
 
-def test_prepare_embedding_job_does_not_initialize_openai_provider() -> None:
+def test_prepare_embedding_job_does_not_initialize_dashscope_provider() -> None:
     paper = _make_ready_paper()
     session = _FakeSession()
     service = EmbeddingService(
         session=session,
         settings=Settings(
-            embedding_provider="openai",
+            embedding_provider="dashscope",
             embedding_dimension=1536,
-            openai_api_key=None,
+            dashscope_api_key=None,
         ),
     )
     paper_repository = _FakePaperRepository(paper)
@@ -156,15 +156,15 @@ def test_embedding_service_marks_failed_on_provider_error() -> None:
     assert paper_repository.saved_papers[-1].embedding_status == "failed"
 
 
-def test_embedding_service_defers_missing_openai_key_failure_until_embed() -> None:
+def test_embedding_service_defers_missing_dashscope_key_failure_until_embed() -> None:
     paper = _make_ready_paper()
     session = _FakeSession()
     service = EmbeddingService(
         session=session,
         settings=Settings(
-            embedding_provider="openai",
+            embedding_provider="dashscope",
             embedding_dimension=1536,
-            openai_api_key=None,
+            dashscope_api_key=None,
         ),
     )
     paper_repository = _FakePaperRepository(paper)
@@ -175,7 +175,7 @@ def test_embedding_service_defers_missing_openai_key_failure_until_embed() -> No
 
     assert session.rollback_calls == 1
     assert result.embedding_status == "failed"
-    assert "OPENAI_API_KEY" in (result.embedding_error_message or "")
+    assert "DASHSCOPE_API_KEY" in (result.embedding_error_message or "")
     assert paper_repository.saved_papers[-1].embedding_status == "failed"
 
 

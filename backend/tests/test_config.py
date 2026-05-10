@@ -27,7 +27,18 @@ def test_settings_reject_invalid_paper_map_provider() -> None:
     with pytest.raises(ValidationError) as exc_info:
         Settings(_env_file=None, paper_map_provider="invalid")
 
-    assert "PAPER_MAP_PROVIDER must be 'mock' or 'openai'." in str(exc_info.value)
+    assert "PAPER_MAP_PROVIDER must be 'mock', 'dashscope', or 'openai'." in str(
+        exc_info.value
+    )
+
+
+def test_settings_reject_invalid_embedding_provider() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(_env_file=None, embedding_provider="invalid")
+
+    assert "EMBEDDING_PROVIDER must be 'mock', 'dashscope', or 'openai'." in str(
+        exc_info.value
+    )
 
 
 def test_settings_reject_invalid_paper_map_retrieval_mode() -> None:
@@ -47,25 +58,19 @@ def test_settings_reject_non_positive_paper_map_limits() -> None:
     assert "Retrieval and QA sizing settings must be positive." in str(exc_info.value)
 
 
-def test_settings_defaults_to_cost_aware_mini_class_models() -> None:
+def test_settings_defaults_to_mock_providers_and_qwen_models() -> None:
     settings = Settings(_env_file=None)
 
-    assert settings.qa_model == "gpt-5.4-mini"
-    assert settings.paper_map_model == "gpt-5.4-mini"
-    assert settings.openai_default_model == "gpt-5.4-mini"
+    assert settings.qa_provider == "mock"
+    assert settings.paper_map_provider == "mock"
+    assert settings.embedding_provider == "mock"
+    assert settings.qa_model == "qwen-plus"
+    assert settings.paper_map_model == "qwen-plus"
+    assert settings.embedding_model == "text-embedding-v4"
+    assert settings.dashscope_base_url == "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
 
 def test_settings_accept_qa_model_alias_and_override() -> None:
-    settings = Settings(_env_file=None, QA_MODEL="gpt-5.4-mini")
+    settings = Settings(_env_file=None, QA_MODEL="qwen-plus")
 
-    assert settings.qa_model == "gpt-5.4-mini"
-
-
-def test_settings_reject_invalid_reasoning_effort() -> None:
-    with pytest.raises(ValidationError) as exc_info:
-        Settings(_env_file=None, qa_reasoning_effort="invalid")
-
-    assert (
-        "Project-allowed reasoning effort values are 'low', 'medium', or 'high'."
-        in str(exc_info.value)
-    )
+    assert settings.qa_model == "qwen-plus"
