@@ -84,6 +84,67 @@ def _extract_message_content(content: object) -> str:
     return ""
 
 
+_INLINE_CITATION_PATTERN = re.compile(r"\[(\d+)\]")
+
+
+def _normalize_citation_values(values: object) -> list[str]:
+    normalized: list[str] = []
+
+    if values is None:
+        return normalized
+
+    raw_items: list[object]
+    if isinstance(values, list):
+        raw_items = values
+    else:
+        raw_items = [values]
+
+    for item in raw_items:
+        if isinstance(item, int) and item > 0:
+            normalized.append(f"[{item}]")
+            continue
+        if isinstance(item, str):
+            stripped = item.strip()
+            if not stripped:
+                continue
+            bracket_matches = _INLINE_CITATION_PATTERN.findall(stripped)
+            if bracket_matches:
+                normalized.extend(f"[{match}]" for match in bracket_matches)
+                continue
+            if stripped.isdigit():
+                normalized.append(f"[{stripped}]")
+                continue
+        elif isinstance(item, float) and item.is_integer() and item > 0:
+            normalized.append(f"[{int(item)}]")
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for citation_id in normalized:
+        if citation_id in seen:
+            continue
+        seen.add(citation_id)
+        deduped.append(citation_id)
+    return deduped
+
+
+def _extract_inline_citation_ids(answer: str) -> list[str]:
+    return _normalize_citation_values(
+        [f"[{match}]" for match in _INLINE_CITATION_PATTERN.findall(answer)]
+    )
+
+
+def _coerce_unsupported(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "1", "yes"}:
+            return True
+        if normalized in {"false", "0", "no"}:
+            return False
+    return bool(value)
+
+
 class MockQAProvider:
     """Deterministic offline QA provider for tests and local development."""
 
@@ -205,10 +266,18 @@ class _OpenAICompatibleQAProvider:
             raise QAProviderError("QA provider returned invalid JSON output.") from exc
 
         answer = str(payload.get("answer", "")).strip()
-        unsupported = bool(payload.get("unsupported", False))
-        citations = payload.get("citations", [])
-        if not isinstance(citations, list) or not all(isinstance(item, str) for item in citations):
-            raise QAProviderError("QA provider returned invalid citation ids.")
+        unsupported = _coerce_unsupported(payload.get("unsupported", False))
+        cited_citation_ids = _normalize_citation_values(payload.get("citation_ids"))
+        cited_citation_ids.extend(
+            citation_id
+            for citation_id in _normalize_citation_values(payload.get("citations"))
+            if citation_id not in cited_citation_ids
+        )
+        cited_citation_ids.extend(
+            citation_id
+            for citation_id in _extract_inline_citation_ids(answer)
+            if citation_id not in cited_citation_ids
+        )
 
         if unsupported:
             answer = UNSUPPORTED_ANSWER_TEXT
@@ -219,7 +288,7 @@ class _OpenAICompatibleQAProvider:
         return QAProviderResult(
             answer=answer,
             unsupported=unsupported,
-            cited_citation_ids=list(citations),
+            cited_citation_ids=cited_citation_ids,
         )
 
 

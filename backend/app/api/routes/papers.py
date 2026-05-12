@@ -3,13 +3,18 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_beta_access_token
 from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
+from app.schemas.agent import AgentTaskListResponse, AgentTaskResponse, CreateAgentTaskRequest
+from app.schemas.note import NoteAppendRequest, NoteResponse, NoteUpdateRequest
 from app.schemas.paper import (
     QAAnswer,
+    QAHistoryClearResponse,
+    QAHistoryResponse,
     QARequest,
     PaperChunkResponse,
     PaperChunksResponse,
@@ -23,8 +28,15 @@ from app.schemas.paper import (
     RetrievalResponse,
 )
 from app.schemas.paper_map import PaperMapResponse
+from app.services.agent_task_service import AgentTaskService, AgentTaskServiceError
 from app.services.embedding_service import EmbeddingService, EmbeddingServiceError
+from app.services.markdown_export_service import (
+    MarkdownExportService,
+    MarkdownExportServiceError,
+)
+from app.services.note_service import NoteService, NoteServiceError
 from app.services.paper_map_service import PaperMapService, PaperMapServiceError
+from app.services.qa_history_service import QAHistoryService, QAHistoryServiceError
 from app.services.paper_service import (
     PaperService,
     PaperServiceError,
@@ -67,6 +79,26 @@ def _paper_chunk_response(chunk: object) -> PaperChunkResponse:
 
 def _paper_map_response(paper_map: object) -> PaperMapResponse:
     return PaperMapResponse.model_validate(paper_map)
+
+
+def _qa_history_response(payload: object) -> QAHistoryResponse:
+    return QAHistoryResponse.model_validate(payload)
+
+
+def _qa_history_clear_response(payload: object) -> QAHistoryClearResponse:
+    return QAHistoryClearResponse.model_validate(payload)
+
+
+def _raise_service_http_exception(exc: object) -> None:
+    raise HTTPException(
+        status_code=getattr(exc, "status_code"),
+        detail={
+            "error": {
+                "code": getattr(exc, "code"),
+                "message": str(exc),
+            }
+        },
+    ) from exc
 
 
 @router.post(
@@ -117,6 +149,37 @@ def get_paper(
     if paper is None:
         raise _paper_not_found_error(paper_id)
     return _paper_response(paper)
+
+
+@router.get("/{paper_id}/file")
+def get_paper_file(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> FileResponse:
+    service = PaperService(session, settings)
+    paper = service.get_paper(paper_id)
+    if paper is None:
+        raise _paper_not_found_error(paper_id)
+
+    file_path = service.get_paper_file_path(paper_id)
+    if file_path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "error": {
+                    "code": "paper_file_not_found",
+                    "message": f"PDF file for paper {paper_id} was not found.",
+                }
+            },
+        )
+
+    return FileResponse(
+        path=file_path,
+        media_type="application/pdf",
+        filename=file_path.name,
+        content_disposition_type="inline",
+    )
 
 
 @router.delete("/{paper_id}", response_model=PaperDeleteResponse)
@@ -292,15 +355,161 @@ def ask_paper_question(
     settings: Settings = Depends(get_settings),
 ) -> QAAnswer:
     service = QAService(session, settings)
+    history_service = QAHistoryService(session, settings)
     try:
-        return service.ask_question(paper_id, request)
+        history_service.ensure_paper_exists(paper_id)
+        answer = service.ask_question(paper_id, request)
+        interaction = history_service.save_answer(paper_id, answer)
+        return answer.model_copy(
+            update={
+                "interaction_id": interaction.id,
+                "created_at": interaction.created_at,
+            }
+        )
     except QAServiceError as exc:
-        raise HTTPException(
-            status_code=exc.status_code,
-            detail={
-                "error": {
-                    "code": exc.code,
-                    "message": str(exc),
-                }
-            },
-        ) from exc
+        if exc.code not in {"empty_qa_query", "paper_not_found"} and request.query.strip():
+            try:
+                history_service.save_failed(
+                    paper_id=paper_id,
+                    question=request.query.strip(),
+                    error_code=exc.code,
+                    error_message=str(exc),
+                )
+            except QAHistoryServiceError as history_exc:
+                _raise_service_http_exception(history_exc)
+        _raise_service_http_exception(exc)
+    except QAHistoryServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.get("/{paper_id}/qa/history", response_model=QAHistoryResponse)
+def get_paper_qa_history(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> QAHistoryResponse:
+    service = QAHistoryService(session, settings)
+    try:
+        return _qa_history_response({"interactions": service.list_history(paper_id)})
+    except QAHistoryServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.delete("/{paper_id}/qa/history", response_model=QAHistoryClearResponse)
+def clear_paper_qa_history(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> QAHistoryClearResponse:
+    service = QAHistoryService(session, settings)
+    try:
+        return _qa_history_clear_response(service.clear_history(paper_id))
+    except QAHistoryServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.get("/{paper_id}/note", response_model=NoteResponse)
+def get_paper_note(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> NoteResponse:
+    service = NoteService(session, settings)
+    try:
+        return service.get_note(paper_id)
+    except NoteServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.put("/{paper_id}/note", response_model=NoteResponse)
+def save_paper_note(
+    paper_id: UUID,
+    request: NoteUpdateRequest,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> NoteResponse:
+    service = NoteService(session, settings)
+    try:
+        return service.save_note(paper_id, request)
+    except NoteServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.post("/{paper_id}/note/append", response_model=NoteResponse)
+def append_paper_note(
+    paper_id: UUID,
+    request: NoteAppendRequest,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> NoteResponse:
+    service = NoteService(session, settings)
+    try:
+        return service.append_note(paper_id, request)
+    except NoteServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.get("/{paper_id}/export/markdown")
+def export_paper_markdown(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    service = MarkdownExportService(session, settings)
+    try:
+        content, filename = service.export_markdown(paper_id)
+    except MarkdownExportServiceError as exc:
+        _raise_service_http_exception(exc)
+
+    return Response(
+        content=content.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+
+
+@router.post(
+    "/{paper_id}/agent/tasks",
+    response_model=AgentTaskResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_agent_task(
+    paper_id: UUID,
+    request: CreateAgentTaskRequest,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> AgentTaskResponse:
+    service = AgentTaskService(session, settings)
+    try:
+        return service.create_task(paper_id, request)
+    except AgentTaskServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.get("/{paper_id}/agent/tasks", response_model=AgentTaskListResponse)
+def list_agent_tasks(
+    paper_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> AgentTaskListResponse:
+    service = AgentTaskService(session, settings)
+    try:
+        return service.list_tasks(paper_id)
+    except AgentTaskServiceError as exc:
+        _raise_service_http_exception(exc)
+
+
+@router.get("/{paper_id}/agent/tasks/{task_id}", response_model=AgentTaskResponse)
+def get_agent_task(
+    paper_id: UUID,
+    task_id: UUID,
+    session: Session = Depends(get_db_session),
+    settings: Settings = Depends(get_settings),
+) -> AgentTaskResponse:
+    service = AgentTaskService(session, settings)
+    try:
+        return service.get_task(paper_id, task_id)
+    except AgentTaskServiceError as exc:
+        _raise_service_http_exception(exc)

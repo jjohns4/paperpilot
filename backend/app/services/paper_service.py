@@ -11,8 +11,11 @@ from app.core.config import Settings
 from app.models.paper import Paper
 from app.models.paper_chunk import PaperChunk
 from app.models.paper_page import PaperPage
+from app.repositories.agent_task_repository import AgentTaskRepository
 from app.repositories.paper_content_repository import PaperContentRepository
 from app.repositories.paper_map_repository import PaperMapRepository
+from app.repositories.paper_note_repository import PaperNoteRepository
+from app.repositories.paper_qa_repository import PaperQARepository
 from app.repositories.paper_repository import PaperRepository
 from app.workers.queue import enqueue_parse_paper
 
@@ -98,6 +101,9 @@ class PaperService:
         self.repository = PaperRepository(session)
         self.content_repository = PaperContentRepository(session)
         self.paper_map_repository = PaperMapRepository(session)
+        self.paper_note_repository = PaperNoteRepository(session)
+        self.paper_qa_repository = PaperQARepository(session)
+        self.agent_task_repository = AgentTaskRepository(session)
         self.backend_dir = Path(__file__).resolve().parents[2]
         self.repo_root = Path(__file__).resolve().parents[3]
 
@@ -215,6 +221,29 @@ class PaperService:
 
         return self.repository.get_paper(paper_id)
 
+    def get_paper_file_path(self, paper_id: UUID) -> Path | None:
+        """Resolve the stored PDF path for a paper if it exists and is safe."""
+
+        paper = self.repository.get_paper(paper_id)
+        if paper is None:
+            return None
+
+        try:
+            paper_dir = self._paper_storage_dir(paper_id)
+        except ValueError:
+            return None
+
+        candidate_path = (paper_dir / paper.stored_filename).resolve()
+        try:
+            candidate_path.relative_to(paper_dir)
+        except ValueError:
+            return None
+
+        if not candidate_path.is_file():
+            return None
+
+        return candidate_path
+
     def list_papers(self) -> list[Paper]:
         """List uploaded papers ordered by newest first."""
 
@@ -242,8 +271,11 @@ class PaperService:
             )
 
         try:
+            self.agent_task_repository.delete_by_paper_id(paper_id)
             self.paper_map_repository.delete_by_paper_id(paper_id)
+            self.paper_note_repository.delete_by_paper_id(paper_id)
             self.content_repository.delete_existing_content(paper_id)
+            self.paper_qa_repository.delete_by_paper_id(paper_id)
             deleted = self.repository.delete_paper(paper_id)
             if not deleted:
                 raise PaperServiceError(

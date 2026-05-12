@@ -16,9 +16,24 @@ from app.providers.qa_provider import (
     QAProviderError,
     get_qa_provider,
 )
+from app.rag.evidence_display import (
+    build_evidence_excerpt,
+    clean_section_label,
+    format_page_label,
+)
 from app.rag.qa_prompting import UNSUPPORTED_ANSWER_TEXT
-from app.schemas.paper import Citation, QAAnswer, QARequest, RetrievedChunk, RetrievalRequest
+from app.schemas.paper import (
+    QACitationPreview,
+    QAAnswer,
+    QAEvidencePreview,
+    QARequest,
+    RetrievedChunk,
+    RetrievalRequest,
+)
 from app.services.retrieval_service import RetrievalService, RetrievalServiceError
+
+RETRIEVAL_NO_EVIDENCE_TEXT = UNSUPPORTED_ANSWER_TEXT
+CITATION_VALIDATION_FAILED_TEXT = "模型回答未通过引用校验，请重试或查看证据详情。"
 
 
 class QAServiceError(ValueError):
@@ -42,6 +57,8 @@ class QAService:
     """Service for grounded question answering over one paper."""
 
     _INLINE_CITATION_PATTERN = re.compile(r"\[\d+\]")
+    _CITATION_EXCERPT_MAX_CHARS = 360
+    _EVIDENCE_EXCERPT_MAX_CHARS = 440
 
     def __init__(
         self,
@@ -110,26 +127,62 @@ class QAService:
         inline_citations = set(cls._INLINE_CITATION_PATTERN.findall(answer))
         return any(citation_id not in valid_citation_ids for citation_id in inline_citations)
 
-    @staticmethod
-    def _fallback_answer(
+    def _unsupported_answer(
+        self,
         paper_id: UUID,
         query: str,
         retrieval_mode: str,
         top_k: int,
-        evidence_chunks: list[RetrievedChunk],
+        evidence_chunks: list[QAEvidencePreview],
+        *,
+        answer_text: str,
+        reason_code: str,
+        provider: QAProvider | None = None,
     ) -> QAAnswer:
-        """Build a consistent unsupported QA response."""
+        """Build a consistent unsupported QA response with machine-readable reason codes."""
+
+        provider_name = None
+        model_name = None
+        if provider is not None:
+            provider_name = getattr(self.settings, "qa_provider", None)
+            model_name = getattr(provider, "model_name", None)
 
         return QAAnswer(
             paper_id=paper_id,
             query=query,
-            answer=UNSUPPORTED_ANSWER_TEXT,
+            answer=answer_text,
             unsupported=True,
+            reason_code=reason_code,
+            provider=provider_name,
+            model=model_name,
             citations=[],
             evidence_chunks=evidence_chunks,
             retrieval_mode=retrieval_mode,
             top_k=top_k,
         )
+
+    def _build_display_evidence_chunks(
+        self,
+        prepared_evidence: list[_PreparedEvidence],
+    ) -> list[QAEvidencePreview]:
+        """Build readable evidence cards for QA responses without changing the source text."""
+
+        display_chunks: list[QAEvidencePreview] = []
+        for item in prepared_evidence:
+            display_chunks.append(
+                QAEvidencePreview(
+                    citation_id=item.block.citation_id,
+                    page_start=item.block.page_start,
+                    page_end=item.block.page_end,
+                    page_label=format_page_label(item.block.page_start, item.block.page_end),
+                    section=clean_section_label(item.block.section),
+                    text=build_evidence_excerpt(
+                        item.block.text,
+                        max_chars=self._EVIDENCE_EXCERPT_MAX_CHARS,
+                    ),
+                )
+            )
+        return display_chunks
 
     def ask_question(self, paper_id: UUID, request: QARequest) -> QAAnswer:
         """Answer a paper question using retrieved evidence only."""
@@ -151,33 +204,39 @@ class QAService:
             raise QAServiceError(exc.code, str(exc), exc.status_code) from exc
 
         if not retrieval_response.chunks:
-            return self._fallback_answer(
+            return self._unsupported_answer(
                 paper_id=retrieval_response.paper_id,
                 query=query,
                 retrieval_mode=request.retrieval_mode,
                 top_k=retrieval_response.top_k,
                 evidence_chunks=[],
+                answer_text=RETRIEVAL_NO_EVIDENCE_TEXT,
+                reason_code="retrieval_no_evidence",
             )
 
         prepared_evidence = self._limit_evidence(retrieval_response.chunks)
-        evidence_chunks = [item.chunk for item in prepared_evidence]
+        evidence_chunks = self._build_display_evidence_chunks(prepared_evidence)
         evidence_blocks = [item.block for item in prepared_evidence]
 
         if not evidence_blocks:
-            return self._fallback_answer(
+            return self._unsupported_answer(
                 paper_id=retrieval_response.paper_id,
                 query=query,
                 retrieval_mode=request.retrieval_mode,
                 top_k=retrieval_response.top_k,
                 evidence_chunks=[],
+                answer_text=RETRIEVAL_NO_EVIDENCE_TEXT,
+                reason_code="retrieval_no_evidence",
             )
 
+        provider: QAProvider | None = None
         try:
-            provider_result = self._get_provider().generate_answer(query, evidence_blocks)
+            provider = self._get_provider()
+            provider_result = provider.generate_answer(query, evidence_blocks)
         except QAProviderConfigurationError as exc:
-            raise QAServiceError("qa_provider_unavailable", str(exc), 503) from exc
+            raise QAServiceError("provider_unavailable", str(exc), 503) from exc
         except QAProviderError as exc:
-            raise QAServiceError("qa_provider_failed", str(exc), 503) from exc
+            raise QAServiceError("provider_generation_failed", str(exc), 503) from exc
 
         evidence_by_citation = {item.block.citation_id: item for item in prepared_evidence}
         valid_citation_ids = [
@@ -187,31 +246,50 @@ class QAService:
         ]
         valid_citation_id_set = set(evidence_by_citation)
 
-        if (
-            provider_result.unsupported
-            or not valid_citation_ids
-            or self._answer_contains_invalid_inline_citations(
-                provider_result.answer,
-                valid_citation_id_set,
-            )
-        ):
-            return self._fallback_answer(
+        if provider_result.unsupported:
+            return self._unsupported_answer(
                 paper_id=retrieval_response.paper_id,
                 query=query,
                 retrieval_mode=request.retrieval_mode,
                 top_k=retrieval_response.top_k,
                 evidence_chunks=evidence_chunks,
+                answer_text=UNSUPPORTED_ANSWER_TEXT,
+                reason_code="unsupported_by_paper_evidence",
+                provider=provider,
+            )
+
+        if (
+            not valid_citation_ids
+            or self._answer_contains_invalid_inline_citations(
+                provider_result.answer,
+                valid_citation_id_set,
+            )
+        ):
+            return self._unsupported_answer(
+                paper_id=retrieval_response.paper_id,
+                query=query,
+                retrieval_mode=request.retrieval_mode,
+                top_k=retrieval_response.top_k,
+                evidence_chunks=evidence_chunks,
+                answer_text=CITATION_VALIDATION_FAILED_TEXT,
+                reason_code="citation_validation_failed",
+                provider=provider,
             )
 
         citations = [
-            Citation(
+            QACitationPreview(
                 citation_id=citation_id,
-                chunk_id=evidence_by_citation[citation_id].chunk.chunk_id,
-                chunk_index=evidence_by_citation[citation_id].chunk.chunk_index,
                 page_start=evidence_by_citation[citation_id].chunk.page_start,
                 page_end=evidence_by_citation[citation_id].chunk.page_end,
-                section=evidence_by_citation[citation_id].chunk.section,
-                quote_preview=evidence_by_citation[citation_id].chunk.text[:220],
+                page_label=format_page_label(
+                    evidence_by_citation[citation_id].chunk.page_start,
+                    evidence_by_citation[citation_id].chunk.page_end,
+                ),
+                section=clean_section_label(evidence_by_citation[citation_id].chunk.section),
+                quote_preview=build_evidence_excerpt(
+                    evidence_by_citation[citation_id].block.text,
+                    max_chars=self._CITATION_EXCERPT_MAX_CHARS,
+                ),
             )
             for citation_id in valid_citation_ids
         ]
@@ -221,6 +299,9 @@ class QAService:
             query=query,
             answer=provider_result.answer,
             unsupported=False,
+            reason_code=None,
+            provider=getattr(self.settings, "qa_provider", None),
+            model=getattr(provider, "model_name", None),
             citations=citations,
             evidence_chunks=evidence_chunks,
             retrieval_mode=request.retrieval_mode,

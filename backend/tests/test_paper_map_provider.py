@@ -10,13 +10,16 @@ from app.providers.paper_map_provider import (
     MockPaperMapProvider,
     PaperMapEvidenceBlock,
     PaperMapProviderConfigurationError,
-    PaperMapTraceInput,
 )
 from app.rag.paper_map_prompting import (
     PAPER_MAP_INSUFFICIENT_TEXT,
+    PaperMapSectionEvidenceBundle,
+    get_paper_map_section_specs,
     build_paper_map_messages,
 )
 from app.schemas.paper_map import PaperMapResponse
+
+SECTION_SPECS = {spec.section_key: spec for spec in get_paper_map_section_specs()}
 
 
 def _evidence_block(citation_id: str, text: str) -> PaperMapEvidenceBlock:
@@ -31,21 +34,20 @@ def _evidence_block(citation_id: str, text: str) -> PaperMapEvidenceBlock:
     )
 
 
-def _trace_item(task_name: str, citation_id: str) -> PaperMapTraceInput:
-    return PaperMapTraceInput(
-        task_name=task_name,
-        query=f"query for {task_name}",
-        chunk_id=f"chunk-{citation_id}",
-        chunk_index=int(citation_id.strip("[]")),
-        page_start=1,
-        page_end=1,
-        section="Method",
-        rank=1,
-        selected_for_map=True,
-        citation_id=citation_id,
-        final_score=0.9,
-        vector_score=0.7,
-        lexical_score=0.3,
+def _section_bundle(
+    section_key: str,
+    evidence_blocks: list[PaperMapEvidenceBlock],
+) -> PaperMapSectionEvidenceBundle:
+    spec = SECTION_SPECS[section_key]
+    return PaperMapSectionEvidenceBundle(
+        section_key=spec.section_key,
+        response_key=spec.response_key,
+        section_title=spec.section_title,
+        question=spec.question,
+        query_family=spec.query_templates,
+        evidence_blocks=evidence_blocks,
+        recommended_evidence_count=spec.recommended_evidence_count,
+        allow_insufficient=spec.allow_insufficient,
     )
 
 
@@ -55,36 +57,35 @@ def test_mock_paper_map_provider_is_deterministic() -> None:
         _evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows."),
         _evidence_block("[2]", "Experiments evaluate grounded retrieval and question answering."),
     ]
-    trace = [
-        _trace_item("overview", "[1]"),
-        _trace_item("experiments", "[2]"),
-    ]
-    section_titles = {
-        "one_sentence_summary": "一句话总结",
-        "research_problem": "研究问题",
-        "contributions": "核心贡献",
-        "method_pipeline": "方法流程",
-        "experiments": "实验与结论",
-        "limitations": "局限性与不确定点",
-        "suggested_reading_path": "阅读建议",
-    }
 
     first = provider.generate_map(
         paper_id="paper-1",
-        evidence_blocks=evidence,
-        retrieval_trace=trace,
-        section_titles=section_titles,
+        section_bundles=[
+            _section_bundle("one_sentence_summary", evidence[:1]),
+            _section_bundle("research_problem", evidence[:1]),
+            _section_bundle("core_contributions", evidence[:1]),
+            _section_bundle("method_pipeline", evidence[:1]),
+            _section_bundle("experiments_and_findings", evidence[1:]),
+            _section_bundle("limitations", evidence[1:]),
+            _section_bundle("reading_suggestions", evidence[:1]),
+        ],
     )
     second = provider.generate_map(
         paper_id="paper-1",
-        evidence_blocks=evidence,
-        retrieval_trace=trace,
-        section_titles=section_titles,
+        section_bundles=[
+            _section_bundle("one_sentence_summary", evidence[:1]),
+            _section_bundle("research_problem", evidence[:1]),
+            _section_bundle("core_contributions", evidence[:1]),
+            _section_bundle("method_pipeline", evidence[:1]),
+            _section_bundle("experiments_and_findings", evidence[1:]),
+            _section_bundle("limitations", evidence[1:]),
+            _section_bundle("reading_suggestions", evidence[:1]),
+        ],
     )
 
     assert first == second
     assert first.one_sentence_summary.citation_ids == ["[1]"]
-    assert "基于证据" in first.one_sentence_summary.summary
+    assert "这篇论文可以先这样理解" in first.one_sentence_summary.summary
 
 
 def test_dashscope_paper_map_provider_requires_api_key() -> None:
@@ -108,17 +109,18 @@ def test_mock_paper_map_provider_returns_insufficient_sections_without_trace_sup
     provider = MockPaperMapProvider()
     result = provider.generate_map(
         paper_id="paper-1",
-        evidence_blocks=[_evidence_block("[1]", "Only one method paragraph is available.")],
-        retrieval_trace=[],
-        section_titles={
-            "one_sentence_summary": "一句话总结",
-            "research_problem": "研究问题",
-            "contributions": "核心贡献",
-            "method_pipeline": "方法流程",
-            "experiments": "实验与结论",
-            "limitations": "局限性与不确定点",
-            "suggested_reading_path": "阅读建议",
-        },
+        section_bundles=[
+            _section_bundle(
+                "one_sentence_summary",
+                [_evidence_block("[1]", "Only one method paragraph is available.")],
+            ),
+            _section_bundle("research_problem", []),
+            _section_bundle("core_contributions", []),
+            _section_bundle("method_pipeline", []),
+            _section_bundle("experiments_and_findings", []),
+            _section_bundle("limitations", []),
+            _section_bundle("reading_suggestions", []),
+        ],
     )
 
     assert result.research_problem.summary == PAPER_MAP_INSUFFICIENT_TEXT
@@ -128,17 +130,18 @@ def test_mock_paper_map_provider_output_can_be_converted_to_response_schema() ->
     provider = MockPaperMapProvider()
     result = provider.generate_map(
         paper_id="paper-1",
-        evidence_blocks=[_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
-        retrieval_trace=[_trace_item("overview", "[1]")],
-        section_titles={
-            "one_sentence_summary": "一句话总结",
-            "research_problem": "研究问题",
-            "contributions": "核心贡献",
-            "method_pipeline": "方法流程",
-            "experiments": "实验与结论",
-            "limitations": "局限性与不确定点",
-            "suggested_reading_path": "阅读建议",
-        },
+        section_bundles=[
+            _section_bundle(
+                "one_sentence_summary",
+                [_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
+            ),
+            _section_bundle("research_problem", []),
+            _section_bundle("core_contributions", []),
+            _section_bundle("method_pipeline", []),
+            _section_bundle("experiments_and_findings", []),
+            _section_bundle("limitations", []),
+            _section_bundle("reading_suggestions", []),
+        ],
     )
 
     response = PaperMapResponse.model_validate(
@@ -248,17 +251,18 @@ def test_dashscope_paper_map_provider_uses_chat_completions_json_output(monkeypa
 
     result = provider.generate_map(
         paper_id="paper-1",
-        evidence_blocks=[_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
-        retrieval_trace=[_trace_item("overview", "[1]")],
-        section_titles={
-            "one_sentence_summary": "一句话总结",
-            "research_problem": "研究问题",
-            "contributions": "核心贡献",
-            "method_pipeline": "方法流程",
-            "experiments": "实验与结论",
-            "limitations": "局限性与不确定点",
-            "suggested_reading_path": "阅读建议",
-        },
+        section_bundles=[
+            _section_bundle(
+                "one_sentence_summary",
+                [_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
+            ),
+            _section_bundle("research_problem", []),
+            _section_bundle("core_contributions", []),
+            _section_bundle("method_pipeline", []),
+            _section_bundle("experiments_and_findings", []),
+            _section_bundle("limitations", []),
+            _section_bundle("reading_suggestions", []),
+        ],
     )
 
     assert result.one_sentence_summary.citation_ids == ["[1]"]
@@ -271,25 +275,30 @@ def test_dashscope_paper_map_provider_uses_chat_completions_json_output(monkeypa
     assert captured_calls
     assert captured_calls[0]["response_format"] == {"type": "json_object"}
     assert captured_calls[0]["model"] == "qwen-plus"
+    assert "分区证据" in captured_calls[0]["messages"][1]["content"]
+    assert "每个 section 只能使用该 section 下提供的证据编号" in captured_calls[0]["messages"][0]["content"]
 
 
 def test_build_paper_map_messages_require_chinese_reading_guide() -> None:
     system_prompt, user_prompt = build_paper_map_messages(
         paper_id="paper-1",
-        evidence_blocks=[_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
-        retrieval_trace=[_trace_item("overview", "[1]")],
-        section_titles={
-            "one_sentence_summary": "一句话总结",
-            "research_problem": "研究问题",
-            "contributions": "核心贡献",
-            "method_pipeline": "方法流程",
-            "experiments": "实验与结论",
-            "limitations": "局限性与不确定点",
-            "suggested_reading_path": "阅读建议",
-        },
+        section_bundles=[
+            _section_bundle(
+                "one_sentence_summary",
+                [_evidence_block("[1]", "The paper proposes retrieval-grounded reading workflows.")],
+            ),
+            _section_bundle("research_problem", []),
+            _section_bundle("core_contributions", []),
+            _section_bundle("method_pipeline", []),
+            _section_bundle("experiments_and_findings", []),
+            _section_bundle("limitations", []),
+            _section_bundle("reading_suggestions", []),
+        ],
     )
 
-    assert "中文阅读指引" in system_prompt
+    assert "分区证据" in system_prompt
+    assert "每个 section 只能使用该 section 下提供的证据编号" in system_prompt
     assert PAPER_MAP_INSUFFICIENT_TEXT in system_prompt
-    assert "一句话总结" in user_prompt
+    assert "core_contributions -> contributions" in user_prompt
+    assert "阅读任务" in user_prompt
     assert "关键术语" in user_prompt

@@ -6,11 +6,14 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.core.config import get_settings
+from app.models.agent_task import AgentTask  # noqa: F401
 from app.models.base import Base
 from app.models.paper_chunk import PaperChunk  # noqa: F401
 from app.models.paper_map import PaperMap  # noqa: F401
+from app.models.paper_note import PaperNote  # noqa: F401
 from app.models.paper import Paper  # noqa: F401
 from app.models.paper_page import PaperPage  # noqa: F401
+from app.models.paper_qa_interaction import PaperQAInteraction  # noqa: F401
 
 config = context.config
 

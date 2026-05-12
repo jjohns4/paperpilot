@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from app.rag.evidence_display import clean_section_label, format_page_label, normalize_evidence_text
+
 if TYPE_CHECKING:
     from app.providers.qa_provider import QAEvidenceBlock
 
@@ -20,18 +22,20 @@ def build_qa_messages(
     system_prompt = (
         "你是 PaperPilot 的论文阅读助手。"
         "你只能依据提供的证据片段回答论文问题，不能使用外部知识或自行补全。"
-        "所有有依据的结论都必须只引用已提供的 citation id。"
-        "最终 answer 必须使用简洁中文；引用标记保持 [1] 这类格式。"
+        "证据编号统一使用 [1]、[2]、[3] 这种格式。"
+        "所有有依据的关键结论都必须在 answer 中紧跟对应证据编号标注，如 [1] 或 [1][2]。"
+        "不能引用未提供的编号，也不能编造来源。"
+        "最终 answer 必须使用简洁中文，不要写成长篇解释。"
         f"如果证据不足，返回 unsupported=true，并且 answer 必须严格等于：{UNSUPPORTED_ANSWER_TEXT}"
     )
 
     evidence_lines: list[str] = []
     for block in evidence_blocks:
-        section_text = block.section or "Unknown"
-        evidence_lines.append(
-            f"{block.citation_id} | pages {block.page_start}-{block.page_end} | section: {section_text}\n"
-            f"{block.text}"
-        )
+        metadata_parts = [block.citation_id, format_page_label(block.page_start, block.page_end)]
+        section_text = clean_section_label(block.section)
+        if section_text:
+            metadata_parts.append(f"章节：{section_text}")
+        evidence_lines.append(" | ".join(metadata_parts) + f"\n{normalize_evidence_text(block.text)}")
     evidence_text = "\n\n".join(evidence_lines)
 
     user_prompt = (
@@ -39,7 +43,10 @@ def build_qa_messages(
         f"{question}\n\n"
         "证据片段：\n"
         f"{evidence_text}\n\n"
-        "返回 JSON 对象，包含 answer、unsupported、citations 三个字段。"
+        "返回 JSON 对象。"
+        "必须包含 answer 和 unsupported。"
+        "请优先返回 citation_ids 字段，内容为已使用的证据编号列表，例如 [\"[1]\", \"[2]\"] 或 [1, 2]。"
+        "如果你输出 citations 字段而不是 citation_ids，系统也会尝试解析，但推荐使用 citation_ids。"
     )
 
     return system_prompt, user_prompt

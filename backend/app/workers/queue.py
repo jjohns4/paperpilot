@@ -39,3 +39,12 @@ def enqueue_embed_paper(paper_id: UUID | str):
         "app.workers.embedding_jobs.embed_paper_job",
         str(paper_id),
     )
+
+
+def enqueue_agent_task(task_id: UUID | str):
+    """Enqueue an agent task execution job by task id."""
+
+    return get_paperpilot_queue().enqueue(
+        "app.workers.agent_jobs.execute_agent_task_job",
+        str(task_id),
+    )

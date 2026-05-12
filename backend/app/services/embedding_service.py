@@ -54,6 +54,8 @@ class EmbeddingService:
     def _mark_failed(self, paper: Paper, message: str) -> Paper:
         paper.embedding_status = "failed"
         paper.embedding_error_message = message
+        paper.embedding_provider = None
+        paper.embedding_model = None
         paper.embedded_at = None
         return self.paper_repository.save_embedding_state(paper)
 
@@ -77,6 +79,8 @@ class EmbeddingService:
 
         paper.embedding_status = "embedding"
         paper.embedding_error_message = None
+        paper.embedding_provider = None
+        paper.embedding_model = None
         paper.embedded_at = None
         return self.paper_repository.save_embedding_state(paper)
 
@@ -113,6 +117,8 @@ class EmbeddingService:
         if paper.embedding_status != "embedding":
             paper.embedding_status = "embedding"
             paper.embedding_error_message = None
+            paper.embedding_provider = None
+            paper.embedding_model = None
             paper.embedded_at = None
             paper = self.paper_repository.save_embedding_state(paper)
 
@@ -148,8 +154,14 @@ class EmbeddingService:
                     chunk.embedded_at = embedded_at
 
             self.content_repository.stage_chunk_embedding_updates(embeddable_chunks)
+            configured_provider = getattr(self.settings, "embedding_provider", "unknown")
             paper.embedding_status = "ready"
             paper.embedding_error_message = None
+            if isinstance(configured_provider, str) and configured_provider.strip():
+                paper.embedding_provider = configured_provider.strip().lower()
+            else:
+                paper.embedding_provider = "unknown"
+            paper.embedding_model = provider.model_name
             paper.embedded_at = embedded_at
             self.session.add(paper)
             self.session.commit()

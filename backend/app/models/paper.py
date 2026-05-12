@@ -42,6 +42,14 @@ class Paper(Base):
         String(1024),
         nullable=True,
     )
+    embedding_provider: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+    )
+    embedding_model: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
     embedded_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

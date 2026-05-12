@@ -4,17 +4,12 @@
 
 This document locks the PaperPilot Complete Beta technical stack.
 
-This file exists to prevent ambiguity, dependency drift, late-stage rewrites, and architecture confusion.
-
-If another document says "optional", "eventually", "or", "later decide", or "if needed" for a core technology, this file wins.
+If another document says "optional", "later", or "if needed" for a core technology, this file wins.
 
 ## Product Target
 
-PaperPilot Complete Beta is not a tiny MVP, not a smoke-test demo, and not a local toy.
-
-It is one complete, deployable, interview-defensible product.
-
-Smoke tests are acceptance checks, not the product goal.
+PaperPilot Complete Beta is a deployable Chinese paper reading workspace.
+It is not a toy demo, and it is not a generic chat shell.
 
 ## Locked Frontend Stack
 
@@ -124,12 +119,17 @@ Do not use:
 
 ## Locked LLM Stack
 
-Use:
+Use provider abstraction with DashScope / Qwen as the canonical real route.
 
-- OpenAI Responses API through provider abstraction
-- GPT-5.5 as default final-answer model
-- GPT-5.4-mini as default cheap-task model
-- text-embedding-3-small as default embedding model
+Current real-route defaults:
+
+- QA_PROVIDER=dashscope
+- PAPER_MAP_PROVIDER=dashscope
+- EMBEDDING_PROVIDER=dashscope
+- QA_MODEL=qwen-plus
+- PAPER_MAP_MODEL=qwen-plus
+- EMBEDDING_MODEL=text-embedding-v4
+- EMBEDDING_DIMENSION=1536
 
 Required abstractions:
 
@@ -137,7 +137,9 @@ Required abstractions:
 - EmbeddingProvider
 - MockProvider
 
-Do not call OpenAI SDK directly from:
+OpenAI SDK compatibility may remain in the codebase for future interoperability, but it is not the documented default route.
+
+Do not call model SDKs directly from:
 
 - routers
 - frontend components
@@ -146,13 +148,16 @@ Do not call OpenAI SDK directly from:
 
 ## Locked Agent Design
 
-Use:
+PaperPilot is not yet an autonomous agent product.
 
-- controlled PaperReadingAgent
-- bounded tool calls
-- evidence-first answering
+Future bounded-agent work must remain:
 
-Allowed conceptual tools:
+- controlled
+- evidence-first
+- bounded by tool calls
+- non-autonomous by default
+
+Allowed conceptual tools for future agent work:
 
 - search_paper
 - get_chunk
@@ -191,7 +196,7 @@ Complete Beta deployment target:
 
 - single-machine Docker Compose deployment
 
-The Complete Beta deployment should include:
+The deployment should include:
 
 - frontend
 - backend
@@ -238,8 +243,3 @@ Stop if a task requires:
 6. Adding GROBID.
 7. Adding OCR.
 8. Adding cloud storage.
-9. Adding cloud database.
-10. Adding external vector database.
-11. Adding LangChain or LlamaIndex as the main framework.
-12. Weakening citation requirements.
-13. Calling LLM directly outside providers.

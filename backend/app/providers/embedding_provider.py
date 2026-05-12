@@ -87,10 +87,7 @@ class _OpenAICompatibleEmbeddingProvider:
         self.model_name = model_name
         self._client = OpenAI(**client_kwargs)
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        if not texts:
-            return []
-
+    def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         try:
             response = self._client.embeddings.create(
                 model=self.model_name,
@@ -113,9 +110,17 @@ class _OpenAICompatibleEmbeddingProvider:
             )
         return vectors
 
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+
+        return self._embed_batch(texts)
+
 
 class DashScopeEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
     """DashScope-backed embedding provider using OpenAI-compatible embeddings."""
+
+    MAX_BATCH_SIZE = 10
 
     def __init__(
         self,
@@ -134,6 +139,16 @@ class DashScopeEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
             ),
             provider_label="dashscope",
         )
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+
+        vectors: list[list[float]] = []
+        for batch_start in range(0, len(texts), self.MAX_BATCH_SIZE):
+            batch = texts[batch_start : batch_start + self.MAX_BATCH_SIZE]
+            vectors.extend(self._embed_batch(batch))
+        return vectors
 
 
 class OpenAIEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):

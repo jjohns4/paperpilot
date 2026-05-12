@@ -57,14 +57,14 @@ Complete Beta must include a simple beta access gate.
 
 Use:
 
-- PAPERPILOT_ACCESS_TOKEN
+- `PAPERPILOT_ACCESS_TOKEN`
 
 Rules:
 
-1. /api/health may remain public.
-2. Upload, parsing, QA, notes, export, and paper APIs require the access token.
+1. `/api/health` may remain public.
+2. Upload, parsing, QA, paper map, history, and paper APIs require the access token.
 3. Frontend should ask for the beta access token before allowing product use.
-4. Frontend may store the token in localStorage for beta convenience.
+4. Frontend may store the token in `localStorage` for beta convenience.
 5. Backend must enforce the token for protected APIs.
 6. This is not full authentication.
 7. This is not multi-user account management.
@@ -84,14 +84,14 @@ Future multi-user privacy is out of scope for Complete Beta.
 Before sharing with real users, the system must have:
 
 1. Docker Compose deployment command.
-2. .env.example with required variables.
+2. `.env.example` with required variables.
 3. backend and frontend containers.
 4. PostgreSQL and Redis containers.
 5. upload storage volume.
 6. access token gate.
 7. upload size limit.
 8. user-readable parser failure.
-9. user-readable LLM failure.
+9. user-readable model failure.
 10. README deployment section.
 11. simple backup note for database and uploads.
 12. no committed secrets.
@@ -117,7 +117,7 @@ The project is not externally usable if:
 2. It requires the developer to manually run multiple commands for each user.
 3. Users need source code knowledge.
 4. Users can access protected APIs without the beta token.
-5. Users cannot understand upload/parsing/QA errors.
+5. Users cannot understand upload / parsing / QA errors.
 6. Uploaded files are stored in a temporary path with no documented persistence.
 
 ## Final Rule

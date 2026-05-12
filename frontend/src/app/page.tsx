@@ -9,15 +9,24 @@ import { RightWorkspaceTabs } from "@/components/RightWorkspaceTabs";
 import { TokenGate } from "@/components/TokenGate";
 import {
   ApiClientError,
+  appendPaperNote,
   askPaperQuestion,
+  clearQaHistory,
+  createAgentTask,
   deletePaper,
   enqueuePaperEmbeddings,
+  exportPaperMarkdown,
   generatePaperMap,
   getPaper,
+  getPaperFileBlob,
   getPaperMap,
+  getPaperNote,
+  getQaHistory,
+  listAgentTasks,
   listPaperChunks,
   listPaperPages,
   listPapers,
+  updatePaperNote,
   uploadPaper,
 } from "@/lib/api";
 import {
@@ -25,15 +34,38 @@ import {
   getPaperDisplayTitle,
 } from "@/lib/format";
 import type {
+  AgentTask,
+  Citation,
   Paper,
   PaperChunk,
+  PaperMapCitation,
   PaperMapResponse,
+  PaperMapSection,
   PaperPage,
   QAAnswer,
+  QAInteraction,
 } from "@/lib/types";
+import type { RightTab } from "@/components/RightWorkspaceTabs";
 
 const TOKEN_STORAGE_KEY = "paperpilot.beta_access_token";
 const POLL_INTERVAL_MS = 2000;
+type AgentCitationItem = {
+  citation_id: string;
+  page_start: number;
+  page_end: number;
+  page_label?: string | null;
+  section: string | null;
+  quote_preview: string;
+};
+
+type FocusedCitation = {
+  source: "qa" | "paper-map" | "agent";
+  citation: Citation | PaperMapCitation | AgentCitationItem;
+};
+
+type CenterView = "paper-map" | "pdf";
+
+const AGENT_POLL_INTERVAL_MS = 3000;
 
 function getUserErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiClientError) {
@@ -45,6 +77,9 @@ function getUserErrorMessage(error: unknown, fallback: string): string {
     }
     if (error.code === "beta_access_not_configured") {
       return "后端尚未配置访问令牌。";
+    }
+    if (error.code === "paper_file_not_found") {
+      return "论文原文文件暂不可用。";
     }
     if (error.code === "paper_not_found") {
       return "论文不存在或已删除。";
@@ -82,7 +117,13 @@ export default function HomePage() {
   const tokenRef = useRef<string | null>(null);
   const embeddingRequestIdRef = useRef(0);
   const qaRequestIdRef = useRef(0);
+  const qaHistoryRequestIdRef = useRef(0);
   const paperMapRequestIdRef = useRef(0);
+  const paperPdfRequestIdRef = useRef(0);
+  const noteRequestIdRef = useRef(0);
+  const agentRequestIdRef = useRef(0);
+  const paperPdfObjectUrlRef = useRef<string | null>(null);
+  const centerViewManualOverrideRef = useRef(false);
 
   const [isHydrated, setIsHydrated] = useState(false);
   const [token, setToken] = useState<string | null>(null);
@@ -105,8 +146,13 @@ export default function HomePage() {
   const [deletingPaperId, setDeletingPaperId] = useState<string | null>(null);
   const [isStartingEmbeddings, setIsStartingEmbeddings] = useState(false);
   const [isAsking, setIsAsking] = useState(false);
-  const [qaAnswer, setQaAnswer] = useState<QAAnswer | null>(null);
+  const [pendingQaQuestion, setPendingQaQuestion] = useState<string | null>(null);
+  const [qaHistory, setQaHistory] = useState<QAInteraction[]>([]);
+  const [isLoadingQaHistory, setIsLoadingQaHistory] = useState(false);
+  const [isClearingQaHistory, setIsClearingQaHistory] = useState(false);
   const [qaErrorMessage, setQaErrorMessage] = useState<string | null>(null);
+  const [activeCitation, setActiveCitation] = useState<FocusedCitation | null>(null);
+  const [centerView, setCenterView] = useState<CenterView>("pdf");
   const [paperMap, setPaperMap] = useState<PaperMapResponse | null>(null);
   const [isPaperMapLoading, setIsPaperMapLoading] = useState(false);
   const [isGeneratingPaperMap, setIsGeneratingPaperMap] = useState(false);
@@ -114,6 +160,23 @@ export default function HomePage() {
     null,
   );
   const [paperMapNotGenerated, setPaperMapNotGenerated] = useState(false);
+  const [paperPdfUrl, setPaperPdfUrl] = useState<string | null>(null);
+  const [isLoadingPaperPdf, setIsLoadingPaperPdf] = useState(false);
+  const [paperPdfErrorMessage, setPaperPdfErrorMessage] = useState<string | null>(
+    null,
+  );
+  const [noteContent, setNoteContent] = useState("");
+  const [noteSavedContent, setNoteSavedContent] = useState("");
+  const [isLoadingNote, setIsLoadingNote] = useState(false);
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [noteSaveStatus, setNoteSaveStatus] = useState<"idle" | "saved" | "saving" | "error">("idle");
+  const [noteErrorMessage, setNoteErrorMessage] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
+  const [isLoadingAgentTasks, setIsLoadingAgentTasks] = useState(false);
+  const [isCreatingAgentTask, setIsCreatingAgentTask] = useState(false);
+  const [agentErrorMessage, setAgentErrorMessage] = useState<string | null>(null);
+  const [rightTab, setRightTab] = useState<RightTab>("ask");
   const selectedPollingPaperId = selectedPaper?.id ?? null;
   const selectedPollingStatus = selectedPaper?.status ?? null;
   const selectedPollingEmbeddingStatus = selectedPaper?.embedding_status ?? null;
@@ -134,8 +197,22 @@ export default function HomePage() {
     setContentErrorMessage(null);
   }, []);
 
+  const clearPaperPdfFeedback = useCallback(() => {
+    if (paperPdfObjectUrlRef.current) {
+      window.URL.revokeObjectURL(paperPdfObjectUrlRef.current);
+      paperPdfObjectUrlRef.current = null;
+    }
+    setPaperPdfUrl(null);
+    setPaperPdfErrorMessage(null);
+    setIsLoadingPaperPdf(false);
+  }, []);
+
   const invalidateQaRequests = useCallback(() => {
     qaRequestIdRef.current += 1;
+  }, []);
+
+  const invalidateQaHistoryRequests = useCallback(() => {
+    qaHistoryRequestIdRef.current += 1;
   }, []);
 
   const invalidateEmbeddingRequests = useCallback(() => {
@@ -147,9 +224,15 @@ export default function HomePage() {
   }, []);
 
   const clearQaFeedback = useCallback(() => {
-    setQaAnswer(null);
+    setPendingQaQuestion(null);
     setQaErrorMessage(null);
+    setIsLoadingQaHistory(false);
+    setIsClearingQaHistory(false);
     setIsAsking(false);
+  }, []);
+
+  const clearQaHistoryState = useCallback(() => {
+    setQaHistory([]);
   }, []);
 
   const clearEmbeddingFeedback = useCallback(() => {
@@ -164,26 +247,43 @@ export default function HomePage() {
     setPaperMapNotGenerated(false);
   }, []);
 
-  const clearSelectedPaperWorkspaceState = useCallback(() => {
-    setSelectedPaper(null);
-    setActivePaperId(null);
-    clearParsedContent();
-    setQaQuestion("");
-    cancelCurrentQaFeedback();
-    cancelCurrentEmbeddingFeedback();
-    cancelCurrentPaperMapFeedback();
-  }, [
-    cancelCurrentEmbeddingFeedback,
-    cancelCurrentPaperMapFeedback,
-    cancelCurrentQaFeedback,
-    clearParsedContent,
-    setActivePaperId,
-  ]);
+  const clearNoteFeedback = useCallback(() => {
+    setNoteContent("");
+    setNoteSavedContent("");
+    setIsLoadingNote(false);
+    setIsSavingNote(false);
+    setNoteSaveStatus("idle");
+    setNoteErrorMessage(null);
+    setIsExporting(false);
+  }, []);
+
+  const cancelCurrentNoteFeedback = useCallback(() => {
+    noteRequestIdRef.current += 1;
+    clearNoteFeedback();
+  }, [clearNoteFeedback]);
+
+  const clearAgentFeedback = useCallback(() => {
+    setAgentTasks([]);
+    setIsLoadingAgentTasks(false);
+    setIsCreatingAgentTask(false);
+    setAgentErrorMessage(null);
+  }, []);
+
+  const cancelCurrentAgentFeedback = useCallback(() => {
+    agentRequestIdRef.current += 1;
+    clearAgentFeedback();
+  }, [clearAgentFeedback]);
+
+  const setCenterViewByUser = useCallback((view: CenterView) => {
+    centerViewManualOverrideRef.current = true;
+    setCenterView(view);
+  }, []);
 
   const cancelCurrentQaFeedback = useCallback(() => {
     invalidateQaRequests();
+    invalidateQaHistoryRequests();
     clearQaFeedback();
-  }, [clearQaFeedback, invalidateQaRequests]);
+  }, [clearQaFeedback, invalidateQaHistoryRequests, invalidateQaRequests]);
 
   const cancelCurrentEmbeddingFeedback = useCallback(() => {
     invalidateEmbeddingRequests();
@@ -194,6 +294,39 @@ export default function HomePage() {
     invalidatePaperMapRequests();
     clearPaperMapFeedback();
   }, [clearPaperMapFeedback, invalidatePaperMapRequests]);
+
+  const cancelCurrentPaperPdfFeedback = useCallback(() => {
+    paperPdfRequestIdRef.current += 1;
+    clearPaperPdfFeedback();
+  }, [clearPaperPdfFeedback]);
+
+  const clearSelectedPaperWorkspaceState = useCallback(() => {
+    setSelectedPaper(null);
+    setActivePaperId(null);
+    setActiveCitation(null);
+    centerViewManualOverrideRef.current = false;
+    setCenterView("pdf");
+    clearParsedContent();
+    setQaQuestion("");
+    clearQaHistoryState();
+    cancelCurrentQaFeedback();
+    cancelCurrentEmbeddingFeedback();
+    cancelCurrentPaperMapFeedback();
+    cancelCurrentPaperPdfFeedback();
+    cancelCurrentNoteFeedback();
+    cancelCurrentAgentFeedback();
+    setRightTab("ask");
+  }, [
+    cancelCurrentAgentFeedback,
+    cancelCurrentEmbeddingFeedback,
+    cancelCurrentNoteFeedback,
+    cancelCurrentPaperMapFeedback,
+    cancelCurrentQaFeedback,
+    cancelCurrentPaperPdfFeedback,
+    clearParsedContent,
+    clearQaHistoryState,
+    setActivePaperId,
+  ]);
 
   const syncPaperIntoLibrary = useCallback((paper: Paper) => {
     setPapers((currentPapers) => {
@@ -220,15 +353,27 @@ export default function HomePage() {
   }, [token]);
 
   useEffect(() => {
+    setActiveCitation(null);
+    centerViewManualOverrideRef.current = false;
+    setCenterView("pdf");
+    clearQaHistoryState();
     cancelCurrentQaFeedback();
     cancelCurrentEmbeddingFeedback();
     cancelCurrentPaperMapFeedback();
+    cancelCurrentPaperPdfFeedback();
+    cancelCurrentNoteFeedback();
+    cancelCurrentAgentFeedback();
+    setRightTab("ask");
   }, [
+    cancelCurrentAgentFeedback,
+    clearQaHistoryState,
     selectedPaperId,
     token,
     cancelCurrentEmbeddingFeedback,
+    cancelCurrentNoteFeedback,
     cancelCurrentPaperMapFeedback,
     cancelCurrentQaFeedback,
+    cancelCurrentPaperPdfFeedback,
   ]);
 
   const loadParsedContent = useCallback(
@@ -326,6 +471,12 @@ export default function HomePage() {
 
         setPaperMap(response);
         setPaperMapNotGenerated(false);
+        if (
+          response.status === "generated" &&
+          !centerViewManualOverrideRef.current
+        ) {
+          setCenterView("paper-map");
+        }
       } catch (error) {
         if (
           requestId !== paperMapRequestIdRef.current ||
@@ -357,6 +508,219 @@ export default function HomePage() {
           tokenRef.current === activeToken
         ) {
           setIsPaperMapLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const loadPaperPdf = useCallback(
+    async (paperId: string, activeToken: string) => {
+      cancelCurrentPaperPdfFeedback();
+
+      const requestId = paperPdfRequestIdRef.current + 1;
+      paperPdfRequestIdRef.current = requestId;
+
+      setIsLoadingPaperPdf(true);
+      setPaperPdfErrorMessage(null);
+
+      try {
+        const blob = await getPaperFileBlob(activeToken, paperId);
+
+        if (
+          requestId !== paperPdfRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        const nextUrl = window.URL.createObjectURL(blob);
+        if (paperPdfObjectUrlRef.current) {
+          window.URL.revokeObjectURL(paperPdfObjectUrlRef.current);
+        }
+        paperPdfObjectUrlRef.current = nextUrl;
+        setPaperPdfUrl(nextUrl);
+      } catch (error) {
+        if (
+          requestId !== paperPdfRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        if (paperPdfObjectUrlRef.current) {
+          window.URL.revokeObjectURL(paperPdfObjectUrlRef.current);
+          paperPdfObjectUrlRef.current = null;
+        }
+        setPaperPdfUrl(null);
+        setPaperPdfErrorMessage(
+          getUserErrorMessage(error, "原文 PDF 加载失败，请稍后重试。"),
+        );
+      } finally {
+        if (
+          requestId === paperPdfRequestIdRef.current &&
+          selectedPaperIdRef.current === paperId &&
+          tokenRef.current === activeToken
+        ) {
+          setIsLoadingPaperPdf(false);
+        }
+      }
+    },
+    [cancelCurrentPaperPdfFeedback],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (paperPdfObjectUrlRef.current) {
+        window.URL.revokeObjectURL(paperPdfObjectUrlRef.current);
+        paperPdfObjectUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const buildQaInteractionFromAnswer = useCallback((answer: QAAnswer): QAInteraction => {
+    return {
+      id: answer.interaction_id || `qa-${Date.now()}`,
+      paper_id: answer.paper_id,
+      question: answer.query,
+      answer: answer.answer,
+      status: answer.unsupported ? "unsupported" : "answered",
+      error_code: answer.reason_code,
+      error_message: null,
+      citations: answer.citations,
+      evidence: answer.evidence_chunks,
+      created_at: answer.created_at || new Date().toISOString(),
+    };
+  }, []);
+
+  const loadQaHistory = useCallback(
+    async (paperId: string, activeToken: string) => {
+      const requestId = qaHistoryRequestIdRef.current + 1;
+      qaHistoryRequestIdRef.current = requestId;
+      setIsLoadingQaHistory(true);
+
+      try {
+        const response = await getQaHistory(activeToken, paperId);
+
+        if (
+          requestId !== qaHistoryRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        setQaHistory(response.interactions);
+      } catch (error) {
+        if (
+          requestId !== qaHistoryRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        setQaErrorMessage(
+          getUserErrorMessage(error, "加载问答记录失败，请稍后重试。"),
+        );
+      } finally {
+        if (
+          requestId === qaHistoryRequestIdRef.current &&
+          selectedPaperIdRef.current === paperId &&
+          tokenRef.current === activeToken
+        ) {
+          setIsLoadingQaHistory(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const loadNote = useCallback(
+    async (paperId: string, activeToken: string) => {
+      const requestId = noteRequestIdRef.current + 1;
+      noteRequestIdRef.current = requestId;
+      setIsLoadingNote(true);
+      setNoteErrorMessage(null);
+
+      try {
+        const response = await getPaperNote(activeToken, paperId);
+
+        if (
+          requestId !== noteRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        setNoteContent(response.content_markdown);
+        setNoteSavedContent(response.content_markdown);
+      } catch (error) {
+        if (
+          requestId !== noteRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        setNoteErrorMessage(
+          getUserErrorMessage(error, "加载笔记失败，请稍后重试。"),
+        );
+      } finally {
+        if (
+          requestId === noteRequestIdRef.current &&
+          selectedPaperIdRef.current === paperId &&
+          tokenRef.current === activeToken
+        ) {
+          setIsLoadingNote(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const loadAgentTasks = useCallback(
+    async (paperId: string, activeToken: string) => {
+      const requestId = agentRequestIdRef.current + 1;
+      agentRequestIdRef.current = requestId;
+      setIsLoadingAgentTasks(true);
+      setAgentErrorMessage(null);
+
+      try {
+        const response = await listAgentTasks(activeToken, paperId);
+
+        if (
+          requestId !== agentRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        setAgentTasks(response.tasks);
+      } catch (error) {
+        if (
+          requestId !== agentRequestIdRef.current ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== activeToken
+        ) {
+          return;
+        }
+
+        setAgentErrorMessage(
+          getUserErrorMessage(error, "加载精读任务失败，请稍后重试。"),
+        );
+      } finally {
+        if (
+          requestId === agentRequestIdRef.current &&
+          selectedPaperIdRef.current === paperId &&
+          tokenRef.current === activeToken
+        ) {
+          setIsLoadingAgentTasks(false);
         }
       }
     },
@@ -411,6 +775,28 @@ export default function HomePage() {
 
     void loadPapers(token);
   }, [isHydrated, token, loadPapers]);
+
+  useEffect(() => {
+    if (!token || !selectedPaperId) {
+      return;
+    }
+
+    void loadQaHistory(selectedPaperId, token);
+    void loadNote(selectedPaperId, token);
+  }, [loadNote, loadQaHistory, selectedPaperId, token]);
+
+  useEffect(() => {
+    if (
+      !token ||
+      !selectedPaperId ||
+      selectedPaper?.status !== "ready" ||
+      selectedPaper?.embedding_status !== "ready"
+    ) {
+      return;
+    }
+
+    void loadAgentTasks(selectedPaperId, token);
+  }, [loadAgentTasks, selectedPaper?.status, selectedPaper?.embedding_status, selectedPaperId, token]);
 
   useEffect(() => {
     if (
@@ -512,9 +898,83 @@ export default function HomePage() {
     paperMapNotGenerated,
     selectedPaperMapEmbeddingStatus,
     selectedPaperMapPaperId,
-    selectedPaperMapStatus,
-    token,
+      selectedPaperMapStatus,
+      token,
   ]);
+
+  useEffect(() => {
+    if (!token || !selectedPaperId) {
+      return;
+    }
+
+    const hasActiveTask = agentTasks.some(
+      (t) => t.status === "queued" || t.status === "running",
+    );
+    if (!hasActiveTask) {
+      return;
+    }
+
+    const paperId = selectedPaperId;
+    let isCancelled = false;
+
+    const pollAgentTasks = async () => {
+      if (isCancelled || selectedPaperIdRef.current !== paperId) {
+        return;
+      }
+
+      try {
+        const response = await listAgentTasks(token, paperId);
+
+        if (
+          isCancelled ||
+          selectedPaperIdRef.current !== paperId ||
+          tokenRef.current !== token
+        ) {
+          return;
+        }
+
+        setAgentTasks(response.tasks);
+      } catch {
+        // Silently continue polling on transient errors.
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void pollAgentTasks();
+    }, AGENT_POLL_INTERVAL_MS);
+
+    return () => {
+      isCancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [agentTasks, selectedPaperId, token]);
+
+  useEffect(() => {
+    if (!token || !selectedPaperId) {
+      cancelCurrentPaperPdfFeedback();
+      return;
+    }
+
+    void loadPaperPdf(selectedPaperId, token);
+  }, [cancelCurrentPaperPdfFeedback, loadPaperPdf, selectedPaperId, token]);
+
+  useEffect(() => {
+    if (!selectedPaper) {
+      return;
+    }
+
+    if (!centerViewManualOverrideRef.current) {
+      if (
+        paperMap?.status === "generated" &&
+        selectedPaper.status === "ready" &&
+        selectedPaper.embedding_status === "ready"
+      ) {
+        setCenterView("paper-map");
+      } else {
+        setCenterView("pdf");
+      }
+    }
+  }, [paperMap?.status, selectedPaper]);
 
   function handleTokenSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -549,9 +1009,8 @@ export default function HomePage() {
 
     setSuccessMessage(null);
     setErrorMessage(null);
+    clearSelectedPaperWorkspaceState();
     setActivePaperId(paperId);
-    setSelectedPaper(null);
-    clearParsedContent();
     await loadPaperDetails(paperId, token);
   }
 
@@ -575,9 +1034,9 @@ export default function HomePage() {
 
     try {
       const response = await uploadPaper(token, file);
+      clearSelectedPaperWorkspaceState();
       setActivePaperId(response.paper.id);
       setSelectedPaper(response.paper);
-      clearParsedContent();
       setErrorMessage(null);
       setSuccessMessage(
         response.paper.status === "parsing"
@@ -750,6 +1209,10 @@ export default function HomePage() {
       }
 
       setPaperMap(response);
+      if (response.status === "generated") {
+        centerViewManualOverrideRef.current = true;
+        setCenterView("paper-map");
+      }
       setSuccessMessage(
         response.status === "generated"
           ? "论文地图已生成。"
@@ -779,8 +1242,20 @@ export default function HomePage() {
   }
 
   function handleQaQuestionChange(nextQuestion: string) {
-    cancelCurrentQaFeedback();
+    setQaErrorMessage(null);
     setQaQuestion(nextQuestion);
+  }
+
+  function handleSelectCitation(
+    citation: Citation | PaperMapCitation | AgentCitationItem,
+    source: FocusedCitation["source"],
+  ) {
+    setActiveCitation({
+      source,
+      citation,
+    });
+    centerViewManualOverrideRef.current = true;
+    setCenterView("pdf");
   }
 
   function getAskDisabledReason(): string | null {
@@ -814,42 +1289,11 @@ export default function HomePage() {
     if (selectedPaper.embedding_status !== "ready") {
       return "AI 检索尚未准备完成。";
     }
+    if (isAsking) {
+      return null;
+    }
     if (!qaQuestion.trim()) {
       return "请输入问题。";
-    }
-    return null;
-  }
-
-  function getPaperMapDisabledReason(): string | null {
-    if (!token) {
-      return "请先输入访问令牌。";
-    }
-    if (!selectedPaper) {
-      return "请先选择论文。";
-    }
-    if (selectedPaper.status === "parsing") {
-      return "论文仍在解析，完成后可生成论文地图。";
-    }
-    if (selectedPaper.status === "failed") {
-      return (
-        selectedPaper.error_message ||
-        "论文解析失败，暂时无法生成论文地图。"
-      );
-    }
-    if (selectedPaper.status !== "ready") {
-      return "当前论文暂不可生成论文地图。";
-    }
-    if (selectedPaper.embedding_status === "embedding" || isStartingEmbeddings) {
-      return "AI 检索尚未准备完成。";
-    }
-    if (selectedPaper.embedding_status === "failed") {
-      return (
-        selectedPaper.embedding_error_message ||
-        "AI 检索准备失败，请重新准备后再生成论文地图。"
-      );
-    }
-    if (selectedPaper.embedding_status !== "ready") {
-      return "AI 检索尚未准备完成。";
     }
     return null;
   }
@@ -963,12 +1407,14 @@ export default function HomePage() {
 
     const paperId = selectedPaper.id;
     const activeToken = token;
+    invalidateQaHistoryRequests();
     const requestId = qaRequestIdRef.current + 1;
     qaRequestIdRef.current = requestId;
 
     setIsAsking(true);
+    setPendingQaQuestion(cleanedQuestion);
     setQaErrorMessage(null);
-    setQaAnswer(null);
+    setQaQuestion("");
 
     try {
       const answer = await askPaperQuestion(activeToken, paperId, {
@@ -981,11 +1427,14 @@ export default function HomePage() {
         requestId !== qaRequestIdRef.current ||
         selectedPaperIdRef.current !== paperId ||
         tokenRef.current !== activeToken
-      ) {
+        ) {
         return;
       }
 
-      setQaAnswer(answer);
+      setQaHistory((currentHistory) => [
+        ...currentHistory,
+        buildQaInteractionFromAnswer(answer),
+      ]);
     } catch (error) {
       if (
         requestId !== qaRequestIdRef.current ||
@@ -998,6 +1447,7 @@ export default function HomePage() {
       setQaErrorMessage(
         getUserErrorMessage(error, "提问失败，请稍后重试。"),
       );
+      await loadQaHistory(paperId, activeToken);
     } finally {
       if (
         requestId === qaRequestIdRef.current &&
@@ -1005,6 +1455,330 @@ export default function HomePage() {
         tokenRef.current === activeToken
       ) {
         setIsAsking(false);
+        setPendingQaQuestion(null);
+      }
+    }
+  }
+
+  async function handleClearQaHistory() {
+    if (!token || !selectedPaper || isClearingQaHistory) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+    const requestId = qaHistoryRequestIdRef.current + 1;
+    qaHistoryRequestIdRef.current = requestId;
+
+    setIsClearingQaHistory(true);
+    setQaErrorMessage(null);
+
+    try {
+      const response = await clearQaHistory(activeToken, paperId);
+
+      if (
+        requestId !== qaHistoryRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setQaHistory([]);
+      setSuccessMessage(response.message);
+    } catch (error) {
+      if (
+        requestId !== qaHistoryRequestIdRef.current ||
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setQaErrorMessage(
+        getUserErrorMessage(error, "清空问答记录失败，请稍后重试。"),
+      );
+    } finally {
+      if (
+        requestId === qaHistoryRequestIdRef.current &&
+        selectedPaperIdRef.current === paperId &&
+        tokenRef.current === activeToken
+      ) {
+        setIsClearingQaHistory(false);
+      }
+    }
+  }
+
+  async function handleSaveNote() {
+    if (!token || !selectedPaper || isSavingNote) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+    setIsSavingNote(true);
+    setNoteSaveStatus("saving");
+    setNoteErrorMessage(null);
+
+    try {
+      const response = await updatePaperNote(activeToken, paperId, noteContent);
+
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteSavedContent(response.content_markdown);
+      setNoteContent(response.content_markdown);
+      setNoteSaveStatus("saved");
+    } catch (error) {
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteSaveStatus("error");
+      setNoteErrorMessage(
+        getUserErrorMessage(error, "保存笔记失败，请稍后重试。"),
+      );
+    } finally {
+      if (
+        selectedPaperIdRef.current === paperId &&
+        tokenRef.current === activeToken
+      ) {
+        setIsSavingNote(false);
+      }
+    }
+  }
+
+  async function handleAddQaToNote(interaction: QAInteraction) {
+    if (!token || !selectedPaper) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+
+    const citationLines = interaction.citations
+      .map((c) => `- ${c.page_label}`)
+      .join("\n");
+    const contentMarkdown = `**问题：** ${interaction.question}\n\n**回答：** ${interaction.answer}${citationLines ? `\n\n**引用来源：**\n${citationLines}` : ""}`;
+
+    try {
+      const response = await appendPaperNote(activeToken, paperId, null, contentMarkdown);
+
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteContent(response.content_markdown);
+      setNoteSavedContent(response.content_markdown);
+      setNoteSaveStatus("saved");
+      setSuccessMessage("已加入笔记。");
+    } catch (error) {
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteErrorMessage(
+        getUserErrorMessage(error, "加入笔记失败，请稍后重试。"),
+      );
+    }
+  }
+
+  function translateSectionTitleForNote(title: string): string {
+    const normalized = title.trim().toLowerCase();
+    if (normalized === "one-sentence summary" || normalized === "one sentence summary" || normalized === "summary") return "一句话总结";
+    if (normalized === "research problem") return "研究问题";
+    if (normalized === "contributions") return "核心贡献";
+    if (normalized === "method pipeline") return "方法流程";
+    if (normalized === "experiments" || normalized === "experiments and findings" || normalized === "experiment results") return "实验与结论";
+    if (normalized === "limitations" || normalized === "limitations and uncertainties") return "局限性与不确定点";
+    if (normalized === "suggested reading path" || normalized === "suggested reading" || normalized === "reading suggestions") return "阅读建议";
+    if (normalized === "key terms" || normalized === "keywords") return "关键术语";
+    return title;
+  }
+
+  async function handleAddMapSectionToNote(section: PaperMapSection) {
+    if (!token || !selectedPaper) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+
+    const itemLines = section.items.map((item) => `- ${item.text}`).join("\n");
+    const contentMarkdown = `${section.summary}${itemLines ? `\n\n${itemLines}` : ""}`;
+    const sectionTitle = translateSectionTitleForNote(section.title);
+
+    try {
+      const response = await appendPaperNote(activeToken, paperId, sectionTitle, contentMarkdown);
+
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteContent(response.content_markdown);
+      setNoteSavedContent(response.content_markdown);
+      setNoteSaveStatus("saved");
+      setSuccessMessage("已加入笔记。");
+    } catch (error) {
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteErrorMessage(
+        getUserErrorMessage(error, "加入笔记失败，请稍后重试。"),
+      );
+    }
+  }
+
+  async function handleCreateAgentTask(userInstruction: string | null) {
+    if (!token || !selectedPaper || isCreatingAgentTask) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+    setIsCreatingAgentTask(true);
+    setAgentErrorMessage(null);
+
+    try {
+      const task = await createAgentTask(
+        activeToken,
+        paperId,
+        "reading_brief",
+        userInstruction,
+      );
+
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setAgentTasks((current) => [task, ...current]);
+    } catch (error) {
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setAgentErrorMessage(
+        getUserErrorMessage(error, "创建精读任务失败，请稍后重试。"),
+      );
+    } finally {
+      if (
+        selectedPaperIdRef.current === paperId &&
+        tokenRef.current === activeToken
+      ) {
+        setIsCreatingAgentTask(false);
+      }
+    }
+  }
+
+  async function handleAddAgentResultToNote(task: AgentTask) {
+    if (!token || !selectedPaper || !task.result_markdown) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+
+    try {
+      const response = await appendPaperNote(
+        activeToken,
+        paperId,
+        "精读简报",
+        task.result_markdown,
+      );
+
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteContent(response.content_markdown);
+      setNoteSavedContent(response.content_markdown);
+      setNoteSaveStatus("saved");
+      setSuccessMessage("已加入笔记。");
+    } catch (error) {
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteErrorMessage(
+        getUserErrorMessage(error, "加入笔记失败，请稍后重试。"),
+      );
+    }
+  }
+
+  async function handleExportMarkdown() {
+    if (!token || !selectedPaper || isExporting) {
+      return;
+    }
+
+    const paperId = selectedPaper.id;
+    const activeToken = token;
+    setIsExporting(true);
+
+    try {
+      const { blob, filename } = await exportPaperMarkdown(activeToken, paperId);
+
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      const url = window.URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      window.URL.revokeObjectURL(url);
+    } catch (error) {
+      if (
+        selectedPaperIdRef.current !== paperId ||
+        tokenRef.current !== activeToken
+      ) {
+        return;
+      }
+
+      setNoteErrorMessage(
+        getUserErrorMessage(error, "导出失败，请稍后重试。"),
+      );
+    } finally {
+      if (
+        selectedPaperIdRef.current === paperId &&
+        tokenRef.current === activeToken
+      ) {
+        setIsExporting(false);
       }
     }
   }
@@ -1068,32 +1842,76 @@ export default function HomePage() {
           selectedPaper={selectedPaper}
           isLoadingPaper={isLoadingPaper}
           isLoadingContent={isLoadingContent}
+          isPaperMapLoading={isPaperMapLoading}
           contentErrorMessage={contentErrorMessage}
           paperPages={paperPages}
           paperChunks={paperChunks}
           hasLibraryPapers={papers.length > 0}
+          paperMap={paperMap}
+          isGeneratingPaperMap={isGeneratingPaperMap}
+          paperMapNotGenerated={paperMapNotGenerated}
+          paperMapErrorMessage={paperMapErrorMessage}
+          centerView={centerView}
+          activeCitation={activeCitation}
+          paperPdfUrl={paperPdfUrl}
+          isLoadingPaperPdf={isLoadingPaperPdf}
+          paperPdfErrorMessage={paperPdfErrorMessage}
           onUploadClick={() => fileInputRef.current?.click()}
+          onGenerateEmbeddings={() => void handleGenerateEmbeddings()}
+          onGeneratePaperMap={() => void handleGeneratePaperMap()}
+          onSelectCenterView={setCenterViewByUser}
+          onSelectCitation={(citation) =>
+            handleSelectCitation(citation, "paper-map")
+          }
+          onRetryLoadPaperPdf={() => {
+            if (selectedPaperId && token) {
+              void loadPaperPdf(selectedPaperId, token);
+            }
+          }}
+          onAddMapSectionToNote={(section) => void handleAddMapSectionToNote(section)}
         />
       }
       rightSidebar={
         <RightWorkspaceTabs
           selectedPaper={selectedPaper}
-          paperMap={paperMap}
-          isGeneratingPaperMap={isGeneratingPaperMap}
-          paperMapErrorMessage={paperMapErrorMessage}
-          paperMapNotGenerated={paperMapNotGenerated}
-          paperMapDisabledReason={getPaperMapDisabledReason()}
           qaQuestion={qaQuestion}
           isAsking={isAsking}
-          qaAnswer={qaAnswer}
+          qaHistory={qaHistory}
+          pendingQaQuestion={pendingQaQuestion}
+          isLoadingQaHistory={isLoadingQaHistory}
+          isClearingQaHistory={isClearingQaHistory}
           qaErrorMessage={qaErrorMessage}
           askDisabledReason={getAskDisabledReason()}
           askReadiness={getAskReadinessState()}
           isStartingEmbeddings={isStartingEmbeddings}
           onQuestionChange={handleQaQuestionChange}
           onGenerateEmbeddings={() => void handleGenerateEmbeddings()}
-          onGeneratePaperMap={() => void handleGeneratePaperMap()}
           onSubmitQuestion={() => void handleAskQuestion()}
+          onClearQaHistory={() => void handleClearQaHistory()}
+          onSelectQaCitation={(citation) => handleSelectCitation(citation, "qa")}
+          onAddQaToNote={(interaction) => void handleAddQaToNote(interaction)}
+          rightTab={rightTab}
+          onChangeRightTab={(tab: RightTab) => setRightTab(tab)}
+          noteContent={noteContent}
+          noteSavedContent={noteSavedContent}
+          isLoadingNote={isLoadingNote}
+          isSavingNote={isSavingNote}
+          noteSaveStatus={noteSaveStatus}
+          noteErrorMessage={noteErrorMessage}
+          isExporting={isExporting}
+          onNoteContentChange={(value) => {
+            setNoteContent(value);
+            setNoteSaveStatus("idle");
+          }}
+          onSaveNote={() => void handleSaveNote()}
+          onExportMarkdown={() => void handleExportMarkdown()}
+          agentTasks={agentTasks}
+          isLoadingAgentTasks={isLoadingAgentTasks}
+          isCreatingAgentTask={isCreatingAgentTask}
+          agentErrorMessage={agentErrorMessage}
+          onCreateAgentTask={(instruction) => void handleCreateAgentTask(instruction)}
+          onSelectAgentCitation={(citation) => handleSelectCitation(citation, "agent")}
+          onAddAgentResultToNote={(task) => void handleAddAgentResultToNote(task)}
         />
       }
     />

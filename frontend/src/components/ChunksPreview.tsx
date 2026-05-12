@@ -17,7 +17,7 @@ export function ChunksPreview({
   return (
     <section className="surface-card content-section-card">
       <div className="preview-card-header">
-        <h3>段落预览</h3>
+        <h3>原文片段</h3>
         <span className="panel-note">{`${chunks.length} 段`}</span>
       </div>
       {isLoadingContent ? (
@@ -37,12 +37,12 @@ export function ChunksPreview({
               <div className="chunk-submeta">
                 <span>{chunk.char_count} 字</span>
               </div>
-              <p>{truncatePreview(chunk.text, 340) || "暂无段落内容。"}</p>
+              <p>{truncatePreview(chunk.text, 340) || "暂无原文片段。"}</p>
             </article>
           ))}
         </div>
       ) : (
-        <p className="preview-empty">暂无段落内容。</p>
+        <p className="preview-empty">暂无原文片段。</p>
       )}
     </section>
   );

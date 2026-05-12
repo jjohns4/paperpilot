@@ -29,7 +29,7 @@ The interface should foreground reading outcomes:
 
 ## 2. Layout Model
 
-PaperPilot uses a three-area workspace:
+PaperPilot uses a fixed three-area workspace:
 
 ### Left: Library and Upload
 
@@ -51,17 +51,18 @@ Purpose:
 
 - anchor the user in the selected paper
 - show paper metadata and current preparation status
-- host the PDF reading surface later
-- show parsed pages and passages for now
+- host the structured reading surface
+- show the paper map and source inspection
+- keep parsed text as a secondary disclosure
 
 Contents:
 
 - selected paper title
-- file/context summary
+- compact file/context summary
 - preparing paper / ready / failed state
-- PDF area placeholder now, real PDF reader later
-- pages preview
-- passages preview
+- paper map
+- source inspector
+- parsed text disclosure
 
 ### Right: AI Assistant Panel
 
@@ -70,12 +71,14 @@ Purpose:
 - provide structured understanding and grounded QA
 - keep AI outputs adjacent to the paper, not detached like chat
 
-Tabs:
+Current tabs:
 
-- `Paper Map`
 - `Ask`
+
+Planned later:
+
 - `Read`
-- later `Notes`
+- `Notes`
 
 ## 3. User Journey
 
@@ -86,11 +89,10 @@ Primary journey:
 3. Upload a PDF or select one from the library.
 4. Wait while the paper is prepared.
 5. Prepare AI search.
-6. Ask grounded questions.
-7. Generate Paper Map.
+6. Generate the paper map.
+7. Ask grounded questions.
 8. Inspect citations and evidence.
-9. Later save notes.
-10. Later export Markdown.
+9. Return later and continue from the same paper history.
 
 What the user should understand quickly:
 
@@ -141,7 +143,7 @@ These may appear only in collapsed advanced details if useful:
 - passage index
 - evidence scores
 - retrieval task/query
-- technical grounding trace
+- grounding trace
 
 ## 6. Ask Panel Hierarchy
 
@@ -150,6 +152,7 @@ These may appear only in collapsed advanced details if useful:
 - question input
 - answer card
 - citations / sources
+- question history
 
 ### Secondary collapsed
 
@@ -217,69 +220,3 @@ Use the existing Next.js + TypeScript + Tailwind/CSS stack only.
 - rounded but not playful
 - large enough to feel modern
 - consistent across panels, cards, and controls
-
-### Spacing scale
-
-- generous vertical spacing between major areas
-- tighter spacing inside metadata/details
-- repeated rhythm across:
-  - headers
-  - cards
-  - lists
-  - controls
-
-### Typography hierarchy
-
-- workspace title: strong but not hero-page marketing
-- section titles: readable, editorial, paper-oriented
-- body text: calm and scan-friendly
-- secondary metadata: visibly muted
-
-### Button style
-
-- one obvious primary action per context
-- secondary actions should read as supportive, not competing
-- generation / retry actions should be visually clear
-
-### Badge style
-
-- compact
-- status-signaling
-- consistent across panels
-- not overloaded with internal state names
-
-### Citation chip style
-
-- small inline chips
-- readable but lightweight
-- should support scanning without dominating the section text
-
-### Empty / loading / error states
-
-- readable, calm, and product-facing
-- explain what to do next
-- keep backend-specific wording secondary
-
-## 9. Stage 4C-1 Implementation Checklist
-
-- extract `PaperMapPanel`
-- extract `PaperMapSectionCard`
-- extract `CitationChip` / `SourceCard` style building blocks
-- extract or polish `AskAnswerPanel`
-- move retrieval trace into collapsed details
-- move evidence passages into collapsed details
-- remove internal fields from primary UI
-- normalize buttons, badges, and cards
-- tighten spacing and section hierarchy
-- improve empty / loading / error states
-- preserve all real API functionality
-
-## 10. Non-goals
-
-- no `Notes`
-- no `Export`
-- no `PDF.js`
-- no backend changes
-- no fake data
-- no new libraries
-- no metrics

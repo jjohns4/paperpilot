@@ -17,7 +17,7 @@ export function PagesPreview({
   return (
     <section className="surface-card content-section-card">
       <div className="preview-card-header">
-        <h3>页面预览</h3>
+        <h3>页面文本</h3>
         <span className="panel-note">{`${pages.length} 页`}</span>
       </div>
       {isLoadingContent ? (
@@ -30,12 +30,12 @@ export function PagesPreview({
                 <strong>第 {page.page_number} 页</strong>
                 <span>{page.char_count} 字</span>
               </div>
-              <p>{truncatePreview(page.text, 320) || "暂无可提取文本。"}</p>
+              <p>{truncatePreview(page.text, 320) || "暂无页面文本。"}</p>
             </article>
           ))}
         </div>
       ) : (
-        <p className="preview-empty">暂无页面内容。</p>
+        <p className="preview-empty">暂无页面文本。</p>
       )}
     </section>
   );

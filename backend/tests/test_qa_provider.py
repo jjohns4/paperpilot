@@ -89,7 +89,10 @@ def test_build_qa_messages_require_chinese_grounded_answers() -> None:
     )
 
     assert "简洁中文" in system_prompt
+    assert "[1]" in system_prompt
+    assert "紧跟对应证据编号" in system_prompt
     assert UNSUPPORTED_ANSWER_TEXT in system_prompt
+    assert "citation_ids" in user_prompt
     assert "问题：" in user_prompt
     assert "证据片段" in user_prompt
 
@@ -152,3 +155,215 @@ def test_dashscope_qa_provider_uses_chat_completions_json_output(monkeypatch) ->
     assert captured_calls
     assert captured_calls[0]["response_format"] == {"type": "json_object"}
     assert captured_calls[0]["model"] == "qwen-plus"
+
+
+def test_dashscope_qa_provider_accepts_inline_answer_citations(monkeypatch) -> None:
+    class FakeChatCompletions:
+        def create(self, **kwargs):
+            del kwargs
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"answer":"方法使用了 grounded retrieval [1]","unsupported":false}'
+                        )
+                    )
+                ]
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.chat = SimpleNamespace(completions=FakeChatCompletions())
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeQAProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="qwen-plus",
+        temperature=0.0,
+    )
+
+    result = provider.generate_answer(
+        "What method is used?",
+        [
+            QAEvidenceBlock(
+                citation_id="[1]",
+                chunk_id="chunk-1",
+                chunk_index=0,
+                page_start=1,
+                page_end=1,
+                section="Method",
+                text="The method uses grounded retrieval.",
+            )
+        ],
+    )
+
+    assert result.answer.endswith("[1]")
+    assert result.cited_citation_ids == ["[1]"]
+
+
+def test_dashscope_qa_provider_normalizes_numeric_citation_ids(monkeypatch) -> None:
+    class FakeChatCompletions:
+        def create(self, **kwargs):
+            del kwargs
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"answer":"结论见 [1][2]","unsupported":false,"citation_ids":[1,2]}'
+                        )
+                    )
+                ]
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.chat = SimpleNamespace(completions=FakeChatCompletions())
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeQAProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="qwen-plus",
+        temperature=0.0,
+    )
+
+    result = provider.generate_answer(
+        "What method is used?",
+        [
+            QAEvidenceBlock(
+                citation_id="[1]",
+                chunk_id="chunk-1",
+                chunk_index=0,
+                page_start=1,
+                page_end=1,
+                section="Method",
+                text="The method uses grounded retrieval.",
+            ),
+            QAEvidenceBlock(
+                citation_id="[2]",
+                chunk_id="chunk-2",
+                chunk_index=1,
+                page_start=2,
+                page_end=2,
+                section="Results",
+                text="The experiments validate the method.",
+            ),
+        ],
+    )
+
+    assert result.cited_citation_ids == ["[1]", "[2]"]
+
+
+def test_dashscope_qa_provider_normalizes_string_citations(monkeypatch) -> None:
+    class FakeChatCompletions:
+        def create(self, **kwargs):
+            del kwargs
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"answer":"结论见 [1][2]","unsupported":false,"citations":["1","2"]}'
+                        )
+                    )
+                ]
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.chat = SimpleNamespace(completions=FakeChatCompletions())
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeQAProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="qwen-plus",
+        temperature=0.0,
+    )
+
+    result = provider.generate_answer(
+        "What method is used?",
+        [
+            QAEvidenceBlock(
+                citation_id="[1]",
+                chunk_id="chunk-1",
+                chunk_index=0,
+                page_start=1,
+                page_end=1,
+                section="Method",
+                text="The method uses grounded retrieval.",
+            ),
+            QAEvidenceBlock(
+                citation_id="[2]",
+                chunk_id="chunk-2",
+                chunk_index=1,
+                page_start=2,
+                page_end=2,
+                section="Results",
+                text="The experiments validate the method.",
+            ),
+        ],
+    )
+
+    assert result.cited_citation_ids == ["[1]", "[2]"]
+
+
+def test_dashscope_qa_provider_preserves_chinese_answer_text(monkeypatch) -> None:
+    class FakeChatCompletions:
+        def create(self, **kwargs):
+            del kwargs
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content='{"answer":"论文方法采用检索增强流程 [1]。","unsupported":false,"citation_ids":["[1]"]}'
+                        )
+                    )
+                ]
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.chat = SimpleNamespace(completions=FakeChatCompletions())
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeQAProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="qwen-plus",
+        temperature=0.0,
+    )
+
+    result = provider.generate_answer(
+        "这篇论文的方法是什么？",
+        [
+            QAEvidenceBlock(
+                citation_id="[1]",
+                chunk_id="chunk-1",
+                chunk_index=0,
+                page_start=1,
+                page_end=1,
+                section="Method",
+                text="The method uses grounded retrieval.",
+            )
+        ],
+    )
+
+    assert result.answer == "论文方法采用检索增强流程 [1]。"
+    assert result.cited_citation_ids == ["[1]"]

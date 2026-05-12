@@ -1,9 +1,18 @@
-import { useState } from "react";
-
+import { AgentPanel } from "@/components/AgentPanel";
 import { AskPanel } from "@/components/AskPanel";
-import { PaperMapPanel } from "@/components/PaperMapPanel";
+import { NotesPanel } from "@/components/NotesPanel";
 import { ReadinessCard } from "@/components/ReadinessCard";
-import type { Paper, PaperMapResponse, QAAnswer } from "@/lib/types";
+import { getPaperDisplayTitle } from "@/lib/format";
+import type { AgentTask, Citation, Paper, QAInteraction } from "@/lib/types";
+
+type CitationItem = {
+  citation_id: string;
+  page_start: number;
+  page_end: number;
+  page_label?: string | null;
+  section: string | null;
+  quote_preview: string;
+};
 
 type AskReadiness = {
   title: string;
@@ -12,68 +21,88 @@ type AskReadiness = {
   canGenerateEmbeddings: boolean;
 };
 
+export type RightTab = "ask" | "agent" | "notes";
+
 type RightWorkspaceTabsProps = {
   selectedPaper: Paper | null;
-  paperMap: PaperMapResponse | null;
-  isGeneratingPaperMap: boolean;
-  paperMapErrorMessage: string | null;
-  paperMapNotGenerated: boolean;
-  paperMapDisabledReason: string | null;
   qaQuestion: string;
   isAsking: boolean;
-  qaAnswer: QAAnswer | null;
+  qaHistory: QAInteraction[];
+  pendingQaQuestion: string | null;
+  isLoadingQaHistory: boolean;
+  isClearingQaHistory: boolean;
   qaErrorMessage: string | null;
   askDisabledReason: string | null;
   askReadiness: AskReadiness;
   isStartingEmbeddings: boolean;
   onQuestionChange: (value: string) => void;
   onGenerateEmbeddings: () => void;
-  onGeneratePaperMap: () => void;
   onSubmitQuestion: () => void;
+  onClearQaHistory: () => void;
+  onSelectQaCitation: (citation: Citation) => void;
+  onAddQaToNote: (interaction: QAInteraction) => void;
+  rightTab: RightTab;
+  onChangeRightTab: (tab: RightTab) => void;
+  noteContent: string;
+  noteSavedContent: string;
+  isLoadingNote: boolean;
+  isSavingNote: boolean;
+  noteSaveStatus: "idle" | "saved" | "saving" | "error";
+  noteErrorMessage: string | null;
+  isExporting: boolean;
+  onNoteContentChange: (value: string) => void;
+  onSaveNote: () => void;
+  onExportMarkdown: () => void;
+  agentTasks: AgentTask[];
+  isLoadingAgentTasks: boolean;
+  isCreatingAgentTask: boolean;
+  agentErrorMessage: string | null;
+  onCreateAgentTask: (instruction: string | null) => void;
+  onSelectAgentCitation: (citation: CitationItem) => void;
+  onAddAgentResultToNote: (task: AgentTask) => void;
 };
-
-type TabKey = "ask" | "paper-map";
-
-const TAB_LABELS: Array<{ key: TabKey; label: string }> = [
-  { key: "ask", label: "提问" },
-  { key: "paper-map", label: "论文地图" },
-];
 
 export function RightWorkspaceTabs({
   selectedPaper,
-  paperMap,
-  isGeneratingPaperMap,
-  paperMapErrorMessage,
-  paperMapNotGenerated,
-  paperMapDisabledReason,
   qaQuestion,
   isAsking,
-  qaAnswer,
+  qaHistory,
+  pendingQaQuestion,
+  isLoadingQaHistory,
+  isClearingQaHistory,
   qaErrorMessage,
   askDisabledReason,
   askReadiness,
   isStartingEmbeddings,
   onQuestionChange,
   onGenerateEmbeddings,
-  onGeneratePaperMap,
   onSubmitQuestion,
+  onClearQaHistory,
+  onSelectQaCitation,
+  onAddQaToNote,
+  rightTab,
+  onChangeRightTab,
+  noteContent,
+  noteSavedContent,
+  isLoadingNote,
+  isSavingNote,
+  noteSaveStatus,
+  noteErrorMessage,
+  isExporting,
+  onNoteContentChange,
+  onSaveNote,
+  onExportMarkdown,
+  agentTasks,
+  isLoadingAgentTasks,
+  isCreatingAgentTask,
+  agentErrorMessage,
+  onCreateAgentTask,
+  onSelectAgentCitation,
+  onAddAgentResultToNote,
 }: RightWorkspaceTabsProps) {
-  const [activeTab, setActiveTab] = useState<TabKey>("ask");
-  const isAiReady =
-    selectedPaper?.status === "ready" && selectedPaper.embedding_status === "ready";
-
-  const readinessActions = askReadiness.canGenerateEmbeddings ? (
-    <button
-      type="button"
-      className="primary-action"
-      onClick={onGenerateEmbeddings}
-      disabled={isStartingEmbeddings}
-    >
-      {selectedPaper?.embedding_status === "failed"
-        ? "重新准备 AI 检索"
-        : "准备 AI 检索"}
-    </button>
-  ) : null;
+  const isReady =
+    selectedPaper?.status === "ready" &&
+    selectedPaper?.embedding_status === "ready";
 
   return (
     <aside className="workspace-panel right-rail">
@@ -86,60 +115,96 @@ export function RightWorkspaceTabs({
         <section className="empty-state-card quiet-assistant-state">
           <h3>选择论文后可使用 AI 阅读助手。</h3>
         </section>
-      ) : !isAiReady ? (
+      ) : isReady ? (
+        <>
+          <div className="right-tab-bar">
+            <button
+              type="button"
+              className={`right-tab-button ${rightTab === "ask" ? "active" : ""}`}
+              onClick={() => onChangeRightTab("ask")}
+            >
+              提问
+            </button>
+            <button
+              type="button"
+              className={`right-tab-button ${rightTab === "agent" ? "active" : ""}`}
+              onClick={() => onChangeRightTab("agent")}
+            >
+              精读
+            </button>
+            <button
+              type="button"
+              className={`right-tab-button ${rightTab === "notes" ? "active" : ""}`}
+              onClick={() => onChangeRightTab("notes")}
+            >
+              笔记
+            </button>
+          </div>
+
+          {rightTab === "ask" ? (
+            <AskPanel
+              paperTitle={getPaperDisplayTitle(selectedPaper)}
+              paperStatusLabel="AI 就绪"
+              qaQuestion={qaQuestion}
+              isAsking={isAsking}
+              qaHistory={qaHistory}
+              pendingQaQuestion={pendingQaQuestion}
+              isLoadingQaHistory={isLoadingQaHistory}
+              isClearingQaHistory={isClearingQaHistory}
+              qaErrorMessage={qaErrorMessage}
+              askDisabledReason={askDisabledReason}
+              onQuestionChange={onQuestionChange}
+              onSubmitQuestion={onSubmitQuestion}
+              onClearHistory={onClearQaHistory}
+              onSelectCitation={onSelectQaCitation}
+              onAddToNote={onAddQaToNote}
+            />
+          ) : rightTab === "agent" ? (
+            <AgentPanel
+              agentTasks={agentTasks}
+              isLoading={isLoadingAgentTasks}
+              isCreating={isCreatingAgentTask}
+              errorMessage={agentErrorMessage}
+              onCreate={onCreateAgentTask}
+              onSelectCitation={onSelectAgentCitation}
+              onAddToNote={onAddAgentResultToNote}
+            />
+          ) : (
+            <NotesPanel
+              noteContent={noteContent}
+              noteSavedContent={noteSavedContent}
+              isLoadingNote={isLoadingNote}
+              isSavingNote={isSavingNote}
+              noteSaveStatus={noteSaveStatus}
+              noteErrorMessage={noteErrorMessage}
+              isExporting={isExporting}
+              onNoteContentChange={onNoteContentChange}
+              onSaveNote={onSaveNote}
+              onExportMarkdown={onExportMarkdown}
+            />
+          )}
+        </>
+      ) : (
         <ReadinessCard
           eyebrow="AI 阅读助手"
           title={askReadiness.title}
           message={askReadiness.message}
           tone={askReadiness.tone}
-          actions={readinessActions}
-        />
-      ) : (
-        <>
-          <div
-            className="assistant-tab-row"
-            role="tablist"
-            aria-label="AI 阅读助手视图"
-          >
-            {TAB_LABELS.map((tab) => (
+          actions={
+            askReadiness.canGenerateEmbeddings ? (
               <button
-                key={tab.key}
                 type="button"
-                className={activeTab === tab.key ? "tab active" : "tab"}
-                onClick={() => setActiveTab(tab.key)}
-                role="tab"
-                aria-selected={activeTab === tab.key}
+                className="primary-action"
+                onClick={onGenerateEmbeddings}
+                disabled={isStartingEmbeddings}
               >
-                {tab.label}
+                {selectedPaper?.embedding_status === "failed"
+                  ? "重新准备 AI 检索"
+                  : "准备 AI 检索"}
               </button>
-            ))}
-          </div>
-
-          <div className="assistant-panel-stack">
-            {activeTab === "ask" ? (
-              <AskPanel
-                qaQuestion={qaQuestion}
-                isAsking={isAsking}
-                qaAnswer={qaAnswer}
-                qaErrorMessage={qaErrorMessage}
-                askDisabledReason={askDisabledReason}
-                onQuestionChange={onQuestionChange}
-                onSubmitQuestion={onSubmitQuestion}
-              />
-            ) : null}
-
-            {activeTab === "paper-map" ? (
-              <PaperMapPanel
-                paperMap={paperMap}
-                isGeneratingPaperMap={isGeneratingPaperMap}
-                paperMapErrorMessage={paperMapErrorMessage}
-                paperMapNotGenerated={paperMapNotGenerated}
-                paperMapDisabledReason={paperMapDisabledReason}
-                onGeneratePaperMap={onGeneratePaperMap}
-              />
-            ) : null}
-          </div>
-        </>
+            ) : null
+          }
+        />
       )}
     </aside>
   );

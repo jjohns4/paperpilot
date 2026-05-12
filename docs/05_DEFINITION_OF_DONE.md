@@ -2,28 +2,37 @@
 
 ## Purpose
 
-This document defines what complete means for PaperPilot Complete Beta.
+This document defines what complete means for the current PaperPilot beta.
 
-This project is not done when a smoke test passes.
+The project is not done when a smoke test passes.
 
-This project is done when a real user can complete the paper reading workflow from the web UI.
+The project is done when a real user can complete the paper reading workflow from the web UI.
 
-## Complete Beta User Loop
+## Current Complete Loop
 
-Complete Beta is done only when a user can:
+The current beta is done only when a user can:
 
 1. Open the web app.
 2. Upload a PDF paper.
 3. See parsing status.
 4. Enter a paper reading workspace.
-5. View the paper in a PDF viewer area.
-6. See a generated paper map.
-7. Ask paper-specific questions.
-8. Receive answers with citations.
-9. Save useful answers or notes.
-10. Export Markdown.
+5. View the paper in the workspace.
+6. Prepare AI search.
+7. Generate a paper map.
+8. Ask paper-specific questions.
+9. Receive answers with citations.
+10. Keep per-paper question history.
+11. Inspect source evidence.
+12. Delete papers from the library.
+13. Deploy the product with Docker Compose.
 
-## Complete Beta System Requirements
+Planned later extensions:
+
+14. Save notes.
+15. Export Markdown.
+16. Expand into bounded agent workflows.
+
+## Current System Requirements
 
 The system must include:
 
@@ -38,8 +47,8 @@ The system must include:
 9. Embedding generation.
 10. Grounded answer generation.
 11. Citation metadata.
-12. Note persistence.
-13. Markdown export.
+12. QA history persistence.
+13. Source inspection.
 14. LLM provider abstraction.
 15. Embedding provider abstraction.
 16. Mock provider for tests.
@@ -55,7 +64,7 @@ The system must include:
 
 The project is resume-ready only when it can be explained as:
 
-A deployable full-stack AI reading product with PDF parsing, RAG retrieval, citation-grounded answering, controlled agent tools, notes, export, model abstraction, background processing, database persistence, and Docker Compose deployment.
+A deployable full-stack Chinese paper reading workspace with PDF parsing, RAG retrieval, citation-grounded answering, paper map generation, question-history persistence, source inspection, model abstraction, background processing, database persistence, and Docker Compose deployment.
 
 ## Not Done If
 
@@ -65,8 +74,8 @@ The project is not done if:
 2. It is only a chat box.
 3. It has no paper map.
 4. It has no citations.
-5. It has no persistent notes.
-6. It has no Markdown export.
+5. It has no persistent question history.
+6. It has no source inspection.
 7. It has no database.
 8. It has no background job path.
 9. It has no provider abstraction.

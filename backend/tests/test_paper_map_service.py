@@ -15,8 +15,26 @@ from app.providers.paper_map_provider import (
     PaperMapProviderSectionItem,
 )
 from app.rag.paper_map_prompting import PAPER_MAP_INSUFFICIENT_TEXT
+from app.rag.paper_map_prompting import get_paper_map_section_specs
 from app.schemas.paper import RetrievalResponse, RetrievedChunk
 from app.services.paper_map_service import PaperMapService, PaperMapServiceError
+
+SECTION_SPECS = {spec.section_key: spec for spec in get_paper_map_section_specs()}
+
+
+def _section_query(section_key: str, query_index: int = 0) -> str:
+    return SECTION_SPECS[section_key].query_templates[query_index]
+
+
+PaperMapService.RETRIEVAL_TASKS = {
+    "overview": _section_query("one_sentence_summary"),
+    "research_problem": _section_query("research_problem"),
+    "contributions": _section_query("core_contributions"),
+    "method_pipeline": _section_query("method_pipeline"),
+    "experiments": _section_query("experiments_and_findings"),
+    "limitations": _section_query("limitations"),
+    "reading_path": _section_query("reading_suggestions"),
+}
 
 
 class _FakePaperRepository:
@@ -42,6 +60,9 @@ class _FakePaperMapRepository:
             status="generated",
             map_json=kwargs["map_json"],
             retrieval_trace_json=kwargs["retrieval_trace_json"],
+            provider=kwargs["provider"],
+            model=kwargs["model"],
+            error_message=None,
             generated_at=kwargs["generated_at"],
         )
         return self.record
@@ -52,6 +73,9 @@ class _FakePaperMapRepository:
             status="failed",
             map_json=kwargs["map_json"],
             retrieval_trace_json=kwargs["retrieval_trace_json"],
+            provider=kwargs["provider"],
+            model=kwargs["model"],
+            error_message=kwargs["error_message"],
             generated_at=kwargs.get("generated_at"),
         )
         return self.record
@@ -293,6 +317,8 @@ def test_paper_map_service_allows_lexical_mode_without_ready_embeddings() -> Non
     response = service.generate(paper.id)
 
     assert response.status == "generated"
+    assert response.provider == "mock"
+    assert response.model == "mock-paper-map"
     assert provider.calls
 
 
@@ -303,9 +329,11 @@ def test_paper_map_service_calls_expected_fixed_retrieval_tasks() -> None:
     response = service.generate(paper.id)
 
     assert response.status == "failed"
-    assert [call[1].query for call in service.retrieval_service.calls] == list(
-        PaperMapService.RETRIEVAL_TASKS.values()
-    )
+    assert [call[1].query for call in service.retrieval_service.calls] == [
+        query
+        for spec in PaperMapService.SECTION_SPECS
+        for query in spec.query_templates
+    ]
 
 
 def test_paper_map_service_deduplicates_evidence_chunks() -> None:
@@ -314,14 +342,14 @@ def test_paper_map_service_deduplicates_evidence_chunks() -> None:
     service = _build_service(
         paper=paper,
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("one_sentence_summary"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("one_sentence_summary"),
                 [shared_chunk],
             ),
-            PaperMapService.RETRIEVAL_TASKS["contributions"]: _retrieval_response(
+            _section_query("core_contributions"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["contributions"],
+                _section_query("core_contributions"),
                 [shared_chunk],
             ),
         },
@@ -330,7 +358,38 @@ def test_paper_map_service_deduplicates_evidence_chunks() -> None:
     service.generate(paper.id)
 
     provider_call = service._provider.calls[0]
-    assert len(provider_call["evidence_blocks"]) == 1
+    section_bundles = provider_call["section_bundles"]
+    assert sum(len(bundle.evidence_blocks) for bundle in section_bundles) == 2
+    assert {
+        block.citation_id
+        for bundle in section_bundles
+        for block in bundle.evidence_blocks
+    } == {"[1]"}
+
+
+def test_paper_map_service_keeps_sections_without_evidence_empty() -> None:
+    paper = _make_paper()
+    chunk = _retrieved_chunk(paper_id=paper.id, chunk_index=0, text="section evidence", rank=1)
+    service = _build_service(
+        paper=paper,
+        responses_by_query={
+            _section_query("one_sentence_summary"): _retrieval_response(
+                paper.id,
+                _section_query("one_sentence_summary"),
+                [chunk],
+            )
+        },
+    )
+
+    service.generate(paper.id)
+
+    provider_call = service._provider.calls[0]
+    research_problem_bundle = next(
+        bundle
+        for bundle in provider_call["section_bundles"]
+        if bundle.section_key == "research_problem"
+    )
+    assert research_problem_bundle.evidence_blocks == []
 
 
 def test_paper_map_service_respects_max_evidence_chunks() -> None:
@@ -343,9 +402,9 @@ def test_paper_map_service_respects_max_evidence_chunks() -> None:
         paper=paper,
         settings=_make_settings(paper_map_max_evidence_chunks=2),
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("core_contributions"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("core_contributions"),
                 chunks,
             )
         },
@@ -354,7 +413,12 @@ def test_paper_map_service_respects_max_evidence_chunks() -> None:
     service.generate(paper.id)
 
     provider_call = service._provider.calls[0]
-    assert len(provider_call["evidence_blocks"]) == 2
+    contribution_bundle = next(
+        bundle
+        for bundle in provider_call["section_bundles"]
+        if bundle.section_key == "core_contributions"
+    )
+    assert len(contribution_bundle.evidence_blocks) == 2
 
 
 def test_paper_map_service_respects_max_context_chars_without_mutating_original_chunks() -> None:
@@ -365,9 +429,9 @@ def test_paper_map_service_respects_max_context_chars_without_mutating_original_
         paper=paper,
         settings=_make_settings(paper_map_max_context_chars=120),
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("core_contributions"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("core_contributions"),
                 [first_chunk, second_chunk],
             )
         },
@@ -376,7 +440,12 @@ def test_paper_map_service_respects_max_context_chars_without_mutating_original_
     response = service.generate(paper.id)
 
     provider_call = service._provider.calls[0]
-    passed_blocks = provider_call["evidence_blocks"]
+    contribution_bundle = next(
+        bundle
+        for bundle in provider_call["section_bundles"]
+        if bundle.section_key == "core_contributions"
+    )
+    passed_blocks = contribution_bundle.evidence_blocks
     assert len(passed_blocks) == 2
     assert sum(len(block.text) for block in passed_blocks) <= 120
     assert len(passed_blocks[1].text) == 30
@@ -407,9 +476,9 @@ def test_paper_map_service_filters_citations_to_selected_retrieved_chunks() -> N
         paper=paper,
         provider=provider,
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("one_sentence_summary"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("one_sentence_summary"),
                 [chunk],
             )
         },
@@ -445,9 +514,9 @@ def test_paper_map_service_removes_invalid_inline_citation_markers_conservativel
         paper=paper,
         provider=provider,
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("one_sentence_summary"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("one_sentence_summary"),
                 [chunk],
             )
         },
@@ -455,6 +524,8 @@ def test_paper_map_service_removes_invalid_inline_citation_markers_conservativel
 
     response = service.generate(paper.id)
 
+    assert response.status == "failed"
+    assert response.failure_reason_code == "citation_validation_failed"
     assert response.one_sentence_summary.summary == PAPER_MAP_INSUFFICIENT_TEXT
     assert "[999]" not in response.model_dump_json()
 
@@ -465,9 +536,9 @@ def test_paper_map_service_does_not_expose_raw_embeddings() -> None:
     service = _build_service(
         paper=paper,
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("one_sentence_summary"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("one_sentence_summary"),
                 [chunk],
             )
         },
@@ -478,6 +549,29 @@ def test_paper_map_service_does_not_expose_raw_embeddings() -> None:
 
     assert "embedding" not in dumped
     assert "embedding" not in response.model_dump_json()
+
+
+def test_paper_map_service_persists_section_key_in_retrieval_trace_json() -> None:
+    paper = _make_paper()
+    repo = _FakePaperMapRepository()
+    chunk = _retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence", rank=1)
+    service = _build_service(
+        paper=paper,
+        paper_map_repository=repo,
+        responses_by_query={
+            _section_query("one_sentence_summary"): _retrieval_response(
+                paper.id,
+                _section_query("one_sentence_summary"),
+                [chunk],
+            )
+        },
+    )
+
+    service.generate(paper.id)
+
+    assert repo.generated_calls
+    assert repo.generated_calls[0]["retrieval_trace_json"][0]["section_key"] == "one_sentence_summary"
+    assert repo.generated_calls[0]["retrieval_trace_json"][0]["task_name"] == "one_sentence_summary"
 
 
 def test_paper_map_service_returns_failed_map_when_no_evidence_is_found() -> None:
@@ -493,6 +587,8 @@ def test_paper_map_service_returns_failed_map_when_no_evidence_is_found() -> Non
     response = service.generate(paper.id)
 
     assert response.status == "failed"
+    assert response.provider == "mock"
+    assert response.failure_reason_code == "retrieval_no_evidence"
     assert response.one_sentence_summary.title == "一句话总结"
     assert response.one_sentence_summary.summary == PAPER_MAP_INSUFFICIENT_TEXT
     assert response.citations == []
@@ -514,9 +610,9 @@ def test_paper_map_service_persists_failed_map_and_surfaces_provider_config_erro
             PaperMapProviderConfigurationError("PAPER_MAP_PROVIDER is not configured.")
         ),
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("one_sentence_summary"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("one_sentence_summary"),
                 [_retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence")],
             )
         },
@@ -525,10 +621,14 @@ def test_paper_map_service_persists_failed_map_and_surfaces_provider_config_erro
     with pytest.raises(PaperMapServiceError) as exc_info:
         service.generate(paper.id)
 
-    assert exc_info.value.code == "paper_map_provider_unavailable"
+    assert exc_info.value.code == "provider_unavailable"
     assert exc_info.value.status_code == 503
     assert len(paper_map_repository.failed_calls) == 1
     assert paper_map_repository.failed_calls[0]["error_message"] == "PAPER_MAP_PROVIDER is not configured."
+    assert (
+        paper_map_repository.failed_calls[0]["map_json"]["failure_reason_code"]
+        == "provider_unavailable"
+    )
 
 
 def test_paper_map_service_defers_missing_dashscope_key_failure_until_provider_use() -> None:
@@ -542,9 +642,9 @@ def test_paper_map_service_defers_missing_dashscope_key_failure_until_provider_u
         ),
         retrieval_service=_FakeRetrievalService(
             {
-                PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+                _section_query("one_sentence_summary"): _retrieval_response(
                     paper.id,
-                    PaperMapService.RETRIEVAL_TASKS["overview"],
+                    _section_query("one_sentence_summary"),
                     [_retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence")],
                 )
             }
@@ -556,7 +656,7 @@ def test_paper_map_service_defers_missing_dashscope_key_failure_until_provider_u
     with pytest.raises(PaperMapServiceError) as exc_info:
         service.generate(paper.id)
 
-    assert exc_info.value.code == "paper_map_provider_unavailable"
+    assert exc_info.value.code == "provider_unavailable"
     assert (
         str(exc_info.value)
         == "DASHSCOPE_API_KEY is required when PAPER_MAP_PROVIDER=dashscope."
@@ -573,9 +673,9 @@ def test_paper_map_service_persists_failed_map_and_surfaces_provider_generation_
             PaperMapProviderError("Paper Map provider returned invalid JSON output.")
         ),
         responses_by_query={
-            PaperMapService.RETRIEVAL_TASKS["overview"]: _retrieval_response(
+            _section_query("one_sentence_summary"): _retrieval_response(
                 paper.id,
-                PaperMapService.RETRIEVAL_TASKS["overview"],
+                _section_query("one_sentence_summary"),
                 [_retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence")],
             )
         },
@@ -584,12 +684,16 @@ def test_paper_map_service_persists_failed_map_and_surfaces_provider_generation_
     with pytest.raises(PaperMapServiceError) as exc_info:
         service.generate(paper.id)
 
-    assert exc_info.value.code == "paper_map_generation_failed"
+    assert exc_info.value.code == "provider_format_failed"
     assert exc_info.value.status_code == 500
     assert len(paper_map_repository.failed_calls) == 1
     assert (
         paper_map_repository.failed_calls[0]["error_message"]
         == "Paper Map provider returned invalid JSON output."
+    )
+    assert (
+        paper_map_repository.failed_calls[0]["map_json"]["failure_reason_code"]
+        == "provider_format_failed"
     )
 
 
@@ -615,6 +719,9 @@ def test_paper_map_service_gets_persisted_map() -> None:
             "citations": [],
         },
         retrieval_trace_json=[],
+        provider="dashscope",
+        model="qwen-plus",
+        error_message=None,
         generated_at=now,
     )
     service = _build_service(paper=paper, paper_map_repository=repo)
@@ -622,6 +729,8 @@ def test_paper_map_service_gets_persisted_map() -> None:
     response = service.get_paper_map(paper.id)
 
     assert response.status == "generated"
+    assert response.provider == "dashscope"
+    assert response.model == "qwen-plus"
     assert response.generated_at == now
 
 
@@ -668,6 +777,9 @@ def test_paper_map_service_rejects_invalid_persisted_retrieval_trace() -> None:
             "citations": [],
         },
         retrieval_trace_json={"invalid": True},
+        provider="dashscope",
+        model="qwen-plus",
+        error_message=None,
         generated_at=datetime.now(timezone.utc),
     )
     service = _build_service(paper=paper, paper_map_repository=repo)

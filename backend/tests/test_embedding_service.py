@@ -42,6 +42,8 @@ class _FakePaperRepository:
             SimpleNamespace(
                 embedding_status=paper.embedding_status,
                 embedding_error_message=paper.embedding_error_message,
+                embedding_provider=paper.embedding_provider,
+                embedding_model=paper.embedding_model,
                 embedded_at=paper.embedded_at,
             )
         )
@@ -82,6 +84,8 @@ def _make_ready_paper():
         status="ready",
         embedding_status="not_started",
         embedding_error_message=None,
+        embedding_provider="stale-provider",
+        embedding_model="stale-model",
         embedded_at=None,
     )
 
@@ -102,7 +106,11 @@ def test_embedding_service_rejects_paper_not_ready() -> None:
     session = _FakeSession()
     service = EmbeddingService(
         session=session,
-        settings=SimpleNamespace(embedding_dimension=4, embedding_batch_size=2),
+        settings=SimpleNamespace(
+            embedding_dimension=4,
+            embedding_batch_size=2,
+            embedding_provider="mock",
+        ),
         provider=_FixedProvider(dimension=4),
     )
     service.paper_repository = _FakePaperRepository(paper)
@@ -133,6 +141,8 @@ def test_prepare_embedding_job_does_not_initialize_dashscope_provider() -> None:
 
     assert result.embedding_status == "embedding"
     assert result.embedding_error_message is None
+    assert result.embedding_provider is None
+    assert result.embedding_model is None
     assert paper_repository.saved_papers[-1].embedding_status == "embedding"
 
 
@@ -141,7 +151,11 @@ def test_embedding_service_marks_failed_on_provider_error() -> None:
     session = _FakeSession()
     service = EmbeddingService(
         session=session,
-        settings=SimpleNamespace(embedding_dimension=4, embedding_batch_size=2),
+        settings=SimpleNamespace(
+            embedding_dimension=4,
+            embedding_batch_size=2,
+            embedding_provider="mock",
+        ),
         provider=_ExplodingProvider(),
     )
     paper_repository = _FakePaperRepository(paper)
@@ -153,6 +167,8 @@ def test_embedding_service_marks_failed_on_provider_error() -> None:
     assert session.rollback_calls == 1
     assert result.embedding_status == "failed"
     assert "provider failed" in (result.embedding_error_message or "")
+    assert result.embedding_provider is None
+    assert result.embedding_model is None
     assert paper_repository.saved_papers[-1].embedding_status == "failed"
 
 
@@ -176,6 +192,8 @@ def test_embedding_service_defers_missing_dashscope_key_failure_until_embed() ->
     assert session.rollback_calls == 1
     assert result.embedding_status == "failed"
     assert "DASHSCOPE_API_KEY" in (result.embedding_error_message or "")
+    assert result.embedding_provider is None
+    assert result.embedding_model is None
     assert paper_repository.saved_papers[-1].embedding_status == "failed"
 
 
@@ -185,7 +203,11 @@ def test_embedding_service_stores_embeddings_with_expected_dimension() -> None:
     session = _FakeSession()
     service = EmbeddingService(
         session=session,
-        settings=SimpleNamespace(embedding_dimension=4, embedding_batch_size=2),
+        settings=SimpleNamespace(
+            embedding_dimension=4,
+            embedding_batch_size=2,
+            embedding_provider="mock",
+        ),
         provider=_FixedProvider(dimension=4, model_name="mock-fixed-4d"),
     )
     service.paper_repository = _FakePaperRepository(paper)
@@ -196,6 +218,8 @@ def test_embedding_service_stores_embeddings_with_expected_dimension() -> None:
 
     assert result.embedding_status == "ready"
     assert result.embedding_error_message is None
+    assert result.embedding_provider == "mock"
+    assert result.embedding_model == "mock-fixed-4d"
     assert session.commit_calls == 1
     assert content_repository.staged_chunks is not None
     assert len(content_repository.staged_chunks) == 2

@@ -60,6 +60,8 @@ class PaperMapResponse(BaseModel):
 
     paper_id: UUID
     status: Literal["generated", "failed"]
+    provider: str | None = None
+    model: str | None = None
     one_sentence_summary: PaperMapSection
     research_problem: PaperMapSection
     contributions: PaperMapSection
@@ -70,4 +72,6 @@ class PaperMapResponse(BaseModel):
     key_terms: list[PaperMapSectionItem]
     citations: list[PaperMapCitation]
     retrieval_trace: list[PaperMapRetrievalTraceItem]
+    failure_reason_code: str | None = None
+    error_message: str | None = None
     generated_at: datetime | None

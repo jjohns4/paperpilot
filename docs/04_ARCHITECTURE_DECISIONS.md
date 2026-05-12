@@ -21,19 +21,17 @@ Use:
 
 Frontend responsibilities:
 
-1. Landing page.
-2. Upload UI.
-3. Paper library.
-4. Reading workspace.
-5. PDF viewer area.
-6. Paper Map tab.
-7. Ask tab.
-8. Read tab.
-9. Notes tab.
-10. Export UI.
-11. Loading, empty, ready, asking, parsing, and error states.
+1. Upload UI.
+2. Paper library.
+3. Reading workspace.
+4. PDF viewer area.
+5. Paper map display.
+6. Ask panel.
+7. Source inspection.
+8. QA history.
+9. Loading, empty, ready, asking, parsing, and error states.
 
-Frontend must not call LLM providers directly.
+Frontend must not call model providers directly.
 
 ## Backend Architecture
 
@@ -64,7 +62,7 @@ Rules:
 
 1. Routers handle HTTP input and output only.
 2. Services contain business logic.
-3. Repositories access database.
+3. Repositories access the database.
 4. Providers call LLM or embedding APIs.
 5. Parsers extract PDF content.
 6. RAG modules handle chunking, retrieval, evidence packing, and answer grounding.
@@ -82,14 +80,12 @@ Use:
 
 The database stores:
 
-1. users if authentication is implemented.
-2. papers.
-3. paper pages.
-4. paper chunks.
-5. paper maps.
-6. chat sessions and messages.
-7. notes.
-8. job status records.
+1. papers.
+2. paper pages.
+3. paper chunks.
+4. paper maps.
+5. QA histories.
+6. notes when introduced.
 
 Do not introduce another vector database in Complete Beta.
 
@@ -106,7 +102,7 @@ Workers handle:
 2. chunk generation.
 3. embedding generation.
 4. paper map generation.
-5. export jobs if needed.
+5. export jobs if needed later.
 
 Do not use Celery in Complete Beta.
 
@@ -152,6 +148,8 @@ Every chunk must preserve:
 
 Use provider abstraction.
 
+Current real routes use DashScope / Qwen.
+
 Required interfaces:
 
 1. LLMProvider.
@@ -162,7 +160,9 @@ Business logic must not depend directly on one vendor SDK.
 
 ## Agent Architecture
 
-Use a controlled PaperReadingAgent.
+PaperPilot is not yet a full agent product.
+
+Future controlled agent work may use bounded tool calls and evidence-first workflows.
 
 Allowed conceptual tools:
 
@@ -193,4 +193,4 @@ Services:
 4. redis.
 5. upload storage volume.
 
-Do not split the Complete Beta deployment across separate managed platforms.
+Do not split the first deploy across separate managed platforms.

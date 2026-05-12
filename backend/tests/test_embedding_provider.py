@@ -10,6 +10,7 @@ from app.core.config import Settings
 from app.providers.embedding_provider import (
     DashScopeEmbeddingProvider,
     EmbeddingProviderConfigurationError,
+    EmbeddingProviderError,
     MockEmbeddingProvider,
     get_embedding_provider,
 )
@@ -99,6 +100,81 @@ def test_dashscope_embedding_provider_sends_schema_locked_dimension(monkeypatch)
             "extra_body": {"dimension": 1536},
         }
     ]
+
+
+def test_dashscope_embedding_provider_batches_requests_in_tens(monkeypatch) -> None:
+    captured_calls: list[dict] = []
+    texts = [f"text-{index}" for index in range(25)]
+
+    class FakeEmbeddings:
+        def create(self, **kwargs):
+            captured_calls.append(kwargs)
+            batch_texts = kwargs["input"]
+            return SimpleNamespace(
+                data=[
+                    SimpleNamespace(embedding=[float(texts.index(text))] * 1536)
+                    for text in batch_texts
+                ],
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.embeddings = FakeEmbeddings()
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeEmbeddingProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="text-embedding-v4",
+        dimension=1536,
+    )
+
+    vectors = provider.embed_texts(texts)
+
+    assert len(vectors) == len(texts)
+    assert [len(call["input"]) for call in captured_calls] == [10, 10, 5]
+    assert all(len(call["input"]) <= 10 for call in captured_calls)
+    assert [vector[0] for vector in vectors] == [float(index) for index in range(25)]
+
+
+def test_dashscope_embedding_provider_preserves_provider_error(monkeypatch) -> None:
+    class FakeEmbeddings:
+        def __init__(self) -> None:
+            self.call_count = 0
+
+        def create(self, **kwargs):
+            self.call_count += 1
+            if self.call_count == 2:
+                raise RuntimeError("batch size is invalid")
+            batch_size = len(kwargs["input"])
+            return SimpleNamespace(
+                data=[SimpleNamespace(embedding=[0.1] * 1536) for _ in range(batch_size)],
+            )
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.embeddings = FakeEmbeddings()
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeEmbeddingProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="text-embedding-v4",
+        dimension=1536,
+    )
+
+    with pytest.raises(EmbeddingProviderError) as exc_info:
+        provider.embed_texts([f"text-{index}" for index in range(11)])
+
+    assert "Embedding provider call failed: batch size is invalid" in str(exc_info.value)
 
 
 def test_settings_reject_non_schema_locked_embedding_dimension() -> None:

@@ -20,10 +20,15 @@ from app.providers.paper_map_provider import (
     PaperMapProviderResult,
     PaperMapProviderSection,
     PaperMapProviderSectionItem,
-    PaperMapTraceInput,
     get_paper_map_provider,
 )
-from app.rag.paper_map_prompting import PAPER_MAP_INSUFFICIENT_TEXT
+from app.rag.paper_map_prompting import (
+    PAPER_MAP_INSUFFICIENT_TEXT,
+    PAPER_MAP_SECTION_KEYS,
+    PaperMapSectionEvidenceBundle,
+    PaperMapSectionSpec,
+    get_paper_map_section_specs,
+)
 from app.repositories.paper_map_repository import PaperMapRepository
 from app.repositories.paper_repository import PaperRepository
 from app.schemas.paper import RetrievalRequest, RetrievedChunk
@@ -50,8 +55,9 @@ class PaperMapServiceError(ValueError):
 class _TraceCandidate:
     """Internal retrieval trace item paired with a retrieved chunk."""
 
-    task_name: str
+    section_key: str
     query: str
+    query_index: int
     chunk: RetrievedChunk
 
 
@@ -63,27 +69,33 @@ class _PreparedEvidence:
     block: PaperMapEvidenceBlock
 
 
+@dataclass(frozen=True, slots=True)
+class _PreparedSectionBundle:
+    """Selected evidence for one reading-structure section."""
+
+    spec: PaperMapSectionSpec
+    evidence_blocks: list[PaperMapEvidenceBlock]
+
+
 class PaperMapService:
     """Generate and retrieve persisted Paper Maps with fixed bounded retrieval steps."""
 
-    RETRIEVAL_TASKS: dict[str, str] = {
-        "overview": "abstract introduction summary main idea",
-        "research_problem": "research problem motivation challenge limitation of prior work",
-        "contributions": "main contributions novelty proposed method",
-        "method_pipeline": "method architecture pipeline model components",
-        "experiments": "experiments datasets metrics baselines results",
-        "limitations": "limitations failure cases future work discussion",
-        "reading_path": "abstract method experiments conclusion",
+    SECTION_SPECS: tuple[PaperMapSectionSpec, ...] = get_paper_map_section_specs()
+    SECTION_SPECS_BY_KEY: dict[str, PaperMapSectionSpec] = {
+        spec.section_key: spec for spec in SECTION_SPECS
+    }
+    LEGACY_RETRIEVAL_TASKS: dict[str, str] = {
+        "overview": SECTION_SPECS[0].query_templates[0],
+        "research_problem": SECTION_SPECS[1].query_templates[0],
+        "contributions": SECTION_SPECS[2].query_templates[0],
+        "method_pipeline": SECTION_SPECS[3].query_templates[0],
+        "experiments": SECTION_SPECS[4].query_templates[0],
+        "limitations": SECTION_SPECS[5].query_templates[0],
+        "reading_path": SECTION_SPECS[6].query_templates[0],
     }
 
     SECTION_TITLES: dict[str, str] = {
-        "one_sentence_summary": "一句话总结",
-        "research_problem": "研究问题",
-        "contributions": "核心贡献",
-        "method_pipeline": "方法流程",
-        "experiments": "实验与结论",
-        "limitations": "局限性与不确定点",
-        "suggested_reading_path": "阅读建议",
+        spec.response_key: spec.section_title for spec in SECTION_SPECS
     }
 
     _INLINE_CITATION_PATTERN = re.compile(r"\[\d+\]")
@@ -157,7 +169,7 @@ class PaperMapService:
         )
 
     @classmethod
-    def _failed_map_payload(cls) -> dict[str, Any]:
+    def _failed_map_payload(cls, failure_reason_code: str) -> dict[str, Any]:
         """Return a failed-map payload with evidence-insufficient sections."""
 
         return {
@@ -184,6 +196,7 @@ class PaperMapService:
             ).model_dump(),
             "key_terms": [],
             "citations": [],
+            "failure_reason_code": failure_reason_code,
         }
 
     def _build_response(
@@ -194,6 +207,9 @@ class PaperMapService:
         map_json: dict[str, Any],
         retrieval_trace: list[PaperMapRetrievalTraceItem],
         generated_at: datetime | None,
+        provider: str | None = None,
+        model: str | None = None,
+        error_message: str | None = None,
     ) -> PaperMapResponse:
         """Build a Paper Map response from persisted or generated payloads."""
 
@@ -201,8 +217,11 @@ class PaperMapService:
             {
                 "paper_id": paper_id,
                 "status": status,
+                "provider": provider,
+                "model": model,
                 **map_json,
                 "retrieval_trace": [item.model_dump() for item in retrieval_trace],
+                "error_message": error_message,
                 "generated_at": generated_at,
             }
         )
@@ -244,7 +263,7 @@ class PaperMapService:
             prepared = evidence_by_chunk_id.get(candidate.chunk.chunk_id)
             trace_items.append(
                 PaperMapRetrievalTraceItem(
-                    task_name=candidate.task_name,
+                    task_name=candidate.section_key,
                     query=candidate.query,
                     chunk_id=candidate.chunk.chunk_id,
                     chunk_index=candidate.chunk.chunk_index,
@@ -261,80 +280,141 @@ class PaperMapService:
             )
         return trace_items
 
-    def _prepare_evidence(
-        self,
+    @staticmethod
+    def _dump_retrieval_trace_json(
+        retrieval_trace: list[PaperMapRetrievalTraceItem],
+    ) -> list[dict[str, Any]]:
+        """Persist retrieval trace items with section provenance metadata."""
+
+        trace_json: list[dict[str, Any]] = []
+        for item in retrieval_trace:
+            payload = item.model_dump(mode="json")
+            payload["section_key"] = item.task_name
+            trace_json.append(payload)
+        return trace_json
+
+    @staticmethod
+    def _rank_section_candidates(
         trace_candidates: list[_TraceCandidate],
-    ) -> list[_PreparedEvidence]:
-        """Select unique evidence chunks under chunk-count and char limits."""
+    ) -> list[_TraceCandidate]:
+        """Rank candidates within one section by relevance and retrieval order."""
 
-        prepared: list[_PreparedEvidence] = []
-        seen_chunk_ids: set[UUID] = set()
+        return sorted(
+            trace_candidates,
+            key=lambda candidate: (
+                -candidate.chunk.final_score,
+                candidate.query_index,
+                candidate.chunk.rank,
+                candidate.chunk.chunk_index,
+                str(candidate.chunk.chunk_id),
+            ),
+        )
+
+    def _prepare_section_bundles(
+        self,
+        trace_candidates_by_section: dict[str, list[_TraceCandidate]],
+    ) -> tuple[
+        list[_PreparedEvidence],
+        dict[UUID, _PreparedEvidence],
+        list[_PreparedSectionBundle],
+    ]:
+        """Select evidence per section and keep a global citation order."""
+
+        prepared_evidence: list[_PreparedEvidence] = []
+        prepared_by_chunk_id: dict[UUID, _PreparedEvidence] = {}
         total_chars = 0
+        section_bundles: list[_PreparedSectionBundle] = []
 
-        for candidate in trace_candidates:
-            chunk = candidate.chunk
-            if chunk.chunk_id in seen_chunk_ids:
-                continue
-            if len(prepared) >= self.settings.paper_map_max_evidence_chunks:
-                break
+        for spec in self.SECTION_SPECS:
+            selected_blocks: list[PaperMapEvidenceBlock] = []
+            section_seen_chunk_ids: set[UUID] = set()
+            section_candidates = self._rank_section_candidates(
+                trace_candidates_by_section.get(spec.section_key, []),
+            )
 
-            remaining_chars = self.settings.paper_map_max_context_chars - total_chars
-            if remaining_chars <= 0:
-                break
+            for candidate in section_candidates:
+                chunk = candidate.chunk
+                if chunk.chunk_id in section_seen_chunk_ids:
+                    continue
+                if len(selected_blocks) >= spec.recommended_evidence_count:
+                    break
 
-            block_text = chunk.text[:remaining_chars]
-            if not block_text:
-                break
+                prepared = prepared_by_chunk_id.get(chunk.chunk_id)
+                if prepared is None:
+                    if len(prepared_evidence) >= self.settings.paper_map_max_evidence_chunks:
+                        continue
+                    remaining_chars = self.settings.paper_map_max_context_chars - total_chars
+                    if remaining_chars <= 0:
+                        continue
 
-            citation_id = f"[{len(prepared) + 1}]"
-            prepared.append(
-                _PreparedEvidence(
-                    chunk=chunk,
-                    block=PaperMapEvidenceBlock(
-                        citation_id=citation_id,
-                        chunk_id=str(chunk.chunk_id),
-                        chunk_index=chunk.chunk_index,
-                        page_start=chunk.page_start,
-                        page_end=chunk.page_end,
-                        section=chunk.section,
-                        text=block_text,
-                    ),
+                    block_text = chunk.text[:remaining_chars]
+                    if not block_text:
+                        continue
+
+                    prepared = _PreparedEvidence(
+                        chunk=chunk,
+                        block=PaperMapEvidenceBlock(
+                            citation_id=f"[{len(prepared_evidence) + 1}]",
+                            chunk_id=str(chunk.chunk_id),
+                            chunk_index=chunk.chunk_index,
+                            page_start=chunk.page_start,
+                            page_end=chunk.page_end,
+                            section=chunk.section,
+                            text=block_text,
+                        ),
+                    )
+                    prepared_evidence.append(prepared)
+                    prepared_by_chunk_id[chunk.chunk_id] = prepared
+                    total_chars += len(block_text)
+
+                selected_blocks.append(prepared.block)
+                section_seen_chunk_ids.add(chunk.chunk_id)
+
+                if total_chars >= self.settings.paper_map_max_context_chars:
+                    continue
+
+            section_bundles.append(
+                _PreparedSectionBundle(
+                    spec=spec,
+                    evidence_blocks=selected_blocks,
                 )
             )
-            seen_chunk_ids.add(chunk.chunk_id)
-            total_chars += len(block_text)
 
-            if total_chars >= self.settings.paper_map_max_context_chars:
-                break
+        return prepared_evidence, prepared_by_chunk_id, section_bundles
 
-        return prepared
+    def _run_retrieval_plan(
+        self,
+        paper_id: UUID,
+    ) -> dict[str, list[_TraceCandidate]]:
+        """Run the bounded retrieval plan for each Paper Map section."""
 
-    def _run_retrieval_plan(self, paper_id: UUID) -> list[_TraceCandidate]:
-        """Run the fixed bounded retrieval plan for Paper Map generation."""
-
-        trace_candidates: list[_TraceCandidate] = []
-        for task_name, query in self.RETRIEVAL_TASKS.items():
-            try:
-                response = self.retrieval_service.search(
-                    paper_id,
-                    RetrievalRequest(
-                        query=query,
-                        top_k=self.settings.paper_map_top_k_per_query,
-                        mode=self.settings.paper_map_retrieval_mode,
-                    ),
-                )
-            except RetrievalServiceError as exc:
-                raise PaperMapServiceError(exc.code, str(exc), exc.status_code) from exc
-
-            for chunk in response.chunks:
-                trace_candidates.append(
-                    _TraceCandidate(
-                        task_name=task_name,
-                        query=query,
-                        chunk=chunk,
+        trace_candidates_by_section: dict[str, list[_TraceCandidate]] = {
+            spec.section_key: [] for spec in self.SECTION_SPECS
+        }
+        for spec in self.SECTION_SPECS:
+            for query_index, query in enumerate(spec.query_templates):
+                try:
+                    response = self.retrieval_service.search(
+                        paper_id,
+                        RetrievalRequest(
+                            query=query,
+                            top_k=self.settings.paper_map_top_k_per_query,
+                            mode=self.settings.paper_map_retrieval_mode,
+                        ),
                     )
-                )
-        return trace_candidates
+                except RetrievalServiceError as exc:
+                    raise PaperMapServiceError(exc.code, str(exc), exc.status_code) from exc
+
+                for chunk in response.chunks:
+                    trace_candidates_by_section[spec.section_key].append(
+                        _TraceCandidate(
+                            section_key=spec.section_key,
+                            query=query,
+                            query_index=query_index,
+                            chunk=chunk,
+                        )
+                    )
+        return trace_candidates_by_section
 
     def _sanitize_item(
         self,
@@ -436,59 +516,99 @@ class PaperMapService:
             for item in prepared_evidence
         ]
 
+    @staticmethod
+    def _serialize_section_bundles(
+        section_bundles: list[_PreparedSectionBundle],
+    ) -> list[PaperMapSectionEvidenceBundle]:
+        """Convert runtime section bundles into provider-facing bundles."""
+
+        return [
+            PaperMapSectionEvidenceBundle(
+                section_key=bundle.spec.section_key,
+                response_key=bundle.spec.response_key,
+                section_title=bundle.spec.section_title,
+                question=bundle.spec.question,
+                query_family=bundle.spec.query_templates,
+                evidence_blocks=bundle.evidence_blocks,
+                recommended_evidence_count=bundle.spec.recommended_evidence_count,
+                allow_insufficient=bundle.spec.allow_insufficient,
+            )
+            for bundle in section_bundles
+        ]
+
     def _response_payload_from_provider_result(
         self,
         provider_result: PaperMapProviderResult,
         prepared_evidence: list[_PreparedEvidence],
         retrieval_trace: list[PaperMapRetrievalTraceItem],
+        section_bundles: list[PaperMapSectionEvidenceBundle],
     ) -> dict[str, Any]:
         """Convert provider output into a filtered persisted response payload."""
 
         valid_citation_ids = {item.block.citation_id for item in prepared_evidence}
+        sections_by_response_key: dict[str, PaperMapSection] = {}
+        for bundle in section_bundles:
+            provider_section = getattr(provider_result, bundle.response_key)
+            section_valid_citation_ids = {
+                block.citation_id for block in bundle.evidence_blocks
+            }
+            sections_by_response_key[bundle.response_key] = self._sanitize_section(
+                provider_section,
+                section_valid_citation_ids,
+            )
 
-        one_sentence_summary = self._sanitize_section(
-            provider_result.one_sentence_summary,
-            valid_citation_ids,
-        )
-        research_problem = self._sanitize_section(
-            provider_result.research_problem,
-            valid_citation_ids,
-        )
-        contributions = self._sanitize_section(
-            provider_result.contributions,
-            valid_citation_ids,
-        )
-        method_pipeline = self._sanitize_section(
-            provider_result.method_pipeline,
-            valid_citation_ids,
-        )
-        experiments = self._sanitize_section(
-            provider_result.experiments,
-            valid_citation_ids,
-        )
-        limitations = self._sanitize_section(
-            provider_result.limitations,
-            valid_citation_ids,
-        )
-        suggested_reading_path = self._sanitize_section(
-            provider_result.suggested_reading_path,
-            valid_citation_ids,
-        )
         key_terms = self._sanitize_key_terms(provider_result.key_terms, valid_citation_ids)
         citations = self._build_citations(prepared_evidence)
 
         return {
-            "one_sentence_summary": one_sentence_summary.model_dump(mode="json"),
-            "research_problem": research_problem.model_dump(mode="json"),
-            "contributions": contributions.model_dump(mode="json"),
-            "method_pipeline": method_pipeline.model_dump(mode="json"),
-            "experiments": experiments.model_dump(mode="json"),
-            "limitations": limitations.model_dump(mode="json"),
-            "suggested_reading_path": suggested_reading_path.model_dump(mode="json"),
+            "one_sentence_summary": sections_by_response_key["one_sentence_summary"].model_dump(
+                mode="json"
+            ),
+            "research_problem": sections_by_response_key["research_problem"].model_dump(mode="json"),
+            "contributions": sections_by_response_key["contributions"].model_dump(mode="json"),
+            "method_pipeline": sections_by_response_key["method_pipeline"].model_dump(mode="json"),
+            "experiments": sections_by_response_key["experiments"].model_dump(mode="json"),
+            "limitations": sections_by_response_key["limitations"].model_dump(mode="json"),
+            "suggested_reading_path": sections_by_response_key[
+                "suggested_reading_path"
+            ].model_dump(mode="json"),
             "key_terms": [item.model_dump(mode="json") for item in key_terms],
             "citations": [citation.model_dump(mode="json") for citation in citations],
             "retrieval_trace": [item.model_dump(mode="json") for item in retrieval_trace],
         }
+
+    @staticmethod
+    def _payload_has_grounded_sections(payload: dict[str, Any]) -> bool:
+        """Return whether the sanitized Paper Map still contains grounded section content."""
+
+        for section_key in PAPER_MAP_SECTION_KEYS:
+            section_payload = payload.get(section_key)
+            if not isinstance(section_payload, dict):
+                continue
+            if (
+                section_payload.get("summary") != PAPER_MAP_INSUFFICIENT_TEXT
+                and section_payload.get("citation_ids")
+            ):
+                return True
+            raw_items = section_payload.get("items", [])
+            if any(
+                isinstance(item, dict) and item.get("citation_ids")
+                for item in raw_items
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _provider_failure_code(message: str) -> str:
+        lowered = message.lower()
+        if (
+            "invalid json" in lowered
+            or "invalid section payload" in lowered
+            or "invalid key_terms" in lowered
+            or "invalid citation ids" in lowered
+        ):
+            return "provider_format_failed"
+        return "provider_generation_failed"
 
     def get_paper_map(self, paper_id: UUID) -> PaperMapResponse:
         """Return a stored Paper Map if present."""
@@ -516,6 +636,9 @@ class PaperMapService:
             map_json=record.map_json,
             retrieval_trace=retrieval_trace,
             generated_at=record.generated_at,
+            provider=getattr(record, "provider", None),
+            model=getattr(record, "model", None),
+            error_message=getattr(record, "error_message", None),
         )
 
     def generate(self, paper_id: UUID) -> PaperMapResponse:
@@ -546,24 +669,33 @@ class PaperMapService:
                 409,
             )
 
-        trace_candidates = self._run_retrieval_plan(paper_id)
-        prepared_evidence = self._prepare_evidence(trace_candidates)
-        evidence_by_chunk_id = {
-            item.chunk.chunk_id: item for item in prepared_evidence
-        }
+        trace_candidates_by_section = self._run_retrieval_plan(paper_id)
+        (
+            prepared_evidence,
+            evidence_by_chunk_id,
+            section_bundles_runtime,
+        ) = self._prepare_section_bundles(trace_candidates_by_section)
+        trace_candidates = [
+            candidate
+            for candidates in trace_candidates_by_section.values()
+            for candidate in candidates
+        ]
         retrieval_trace = self._build_trace_inputs(trace_candidates, evidence_by_chunk_id)
+        retrieval_trace_json = self._dump_retrieval_trace_json(retrieval_trace)
+        section_bundles = self._serialize_section_bundles(section_bundles_runtime)
         provider_name = self.settings.paper_map_provider
 
         if not prepared_evidence:
             generated_at = datetime.now(timezone.utc)
-            payload = self._failed_map_payload()
+            error_message = "未找到可用于生成论文地图的证据片段。"
+            payload = self._failed_map_payload("retrieval_no_evidence")
             record = self.paper_map_repository.upsert_failed(
                 paper_id=paper_id,
                 map_json=payload,
-                retrieval_trace_json=[item.model_dump(mode="json") for item in retrieval_trace],
+                retrieval_trace_json=retrieval_trace_json,
                 provider=provider_name,
                 model=None,
-                error_message="未找到可用于生成论文地图的证据片段。",
+                error_message=error_message,
                 generated_at=generated_at,
             )
             return self._build_response(
@@ -572,6 +704,9 @@ class PaperMapService:
                 map_json=record.map_json,
                 retrieval_trace=retrieval_trace,
                 generated_at=record.generated_at,
+                provider=record.provider,
+                model=record.model,
+                error_message=record.error_message,
             )
 
         provider = None
@@ -579,37 +714,34 @@ class PaperMapService:
             provider = self._get_provider()
             provider_result = provider.generate_map(
                 paper_id=str(paper_id),
-                evidence_blocks=[item.block for item in prepared_evidence],
-                retrieval_trace=[
-                    PaperMapTraceInput(**item.model_dump()) for item in retrieval_trace
-                ],
-                section_titles=self.SECTION_TITLES,
+                section_bundles=section_bundles,
             )
         except PaperMapProviderConfigurationError as exc:
             self.paper_map_repository.upsert_failed(
                 paper_id=paper_id,
-                map_json=self._failed_map_payload(),
-                retrieval_trace_json=[item.model_dump(mode="json") for item in retrieval_trace],
+                map_json=self._failed_map_payload("provider_unavailable"),
+                retrieval_trace_json=retrieval_trace_json,
                 provider=provider_name,
                 model=None,
                 error_message=str(exc),
             )
             raise PaperMapServiceError(
-                "paper_map_provider_unavailable",
+                "provider_unavailable",
                 str(exc),
                 503,
             ) from exc
         except PaperMapProviderError as exc:
+            error_code = self._provider_failure_code(str(exc))
             self.paper_map_repository.upsert_failed(
                 paper_id=paper_id,
-                map_json=self._failed_map_payload(),
-                retrieval_trace_json=[item.model_dump(mode="json") for item in retrieval_trace],
+                map_json=self._failed_map_payload(error_code),
+                retrieval_trace_json=retrieval_trace_json,
                 provider=provider_name,
                 model=getattr(provider, "model_name", None),
                 error_message=str(exc),
             )
             raise PaperMapServiceError(
-                "paper_map_generation_failed",
+                error_code,
                 str(exc),
                 500,
             ) from exc
@@ -618,7 +750,32 @@ class PaperMapService:
             provider_result,
             prepared_evidence,
             retrieval_trace,
+            section_bundles,
         )
+        provider_model = getattr(provider, "model_name", None)
+        if not self._payload_has_grounded_sections(payload):
+            generated_at = datetime.now(timezone.utc)
+            error_message = "论文地图输出未通过证据校验。"
+            record = self.paper_map_repository.upsert_failed(
+                paper_id=paper_id,
+                map_json=self._failed_map_payload("citation_validation_failed"),
+                retrieval_trace_json=retrieval_trace_json,
+                provider=provider_name,
+                model=provider_model,
+                error_message=error_message,
+                generated_at=generated_at,
+            )
+            return self._build_response(
+                paper_id=paper_id,
+                status=record.status,
+                map_json=record.map_json,
+                retrieval_trace=retrieval_trace,
+                generated_at=record.generated_at,
+                provider=record.provider,
+                model=record.model,
+                error_message=record.error_message,
+            )
+
         generated_at = datetime.now(timezone.utc)
         record = self.paper_map_repository.upsert_generated_map(
             paper_id=paper_id,
@@ -627,9 +784,9 @@ class PaperMapService:
                 for key, value in payload.items()
                 if key != "retrieval_trace"
             },
-            retrieval_trace_json=[item.model_dump(mode="json") for item in retrieval_trace],
+            retrieval_trace_json=retrieval_trace_json,
             provider=provider_name,
-            model=getattr(provider, "model_name", None),
+            model=provider_model,
             generated_at=generated_at,
         )
         return self._build_response(
@@ -638,4 +795,7 @@ class PaperMapService:
             map_json=record.map_json,
             retrieval_trace=retrieval_trace,
             generated_at=record.generated_at,
+            provider=record.provider,
+            model=record.model,
+            error_message=record.error_message,
         )

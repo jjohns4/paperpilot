@@ -65,6 +65,30 @@ class _FakePaperMapRepository:
             raise self.delete_error
 
 
+class _FakePaperQARepository:
+    def __init__(self) -> None:
+        self.deleted_paper_ids: list[object] = []
+
+    def delete_by_paper_id(self, paper_id) -> None:
+        self.deleted_paper_ids.append(paper_id)
+
+
+class _FakePaperNoteRepository:
+    def __init__(self) -> None:
+        self.deleted_paper_ids: list[object] = []
+
+    def delete_by_paper_id(self, paper_id) -> None:
+        self.deleted_paper_ids.append(paper_id)
+
+
+class _FakeAgentTaskRepository:
+    def __init__(self) -> None:
+        self.deleted_paper_ids: list[object] = []
+
+    def delete_by_paper_id(self, paper_id) -> None:
+        self.deleted_paper_ids.append(paper_id)
+
+
 def _make_service(
     tmp_path: Path,
     *,
@@ -85,6 +109,9 @@ def _make_service(
     )
     service.content_repository = _FakeContentRepository()
     service.paper_map_repository = _FakePaperMapRepository(delete_error=map_delete_error)
+    service.paper_note_repository = _FakePaperNoteRepository()
+    service.paper_qa_repository = _FakePaperQARepository()
+    service.agent_task_repository = _FakeAgentTaskRepository()
     return service, session
 
 
@@ -121,7 +148,10 @@ def test_delete_paper_removes_related_content_and_storage(tmp_path: Path) -> Non
     response = service.delete_paper(paper_id)
 
     assert response == {"deleted": True, "paper_id": paper_id}
+    assert service.agent_task_repository.deleted_paper_ids == [paper_id]
     assert service.paper_map_repository.deleted_paper_ids == [paper_id]
+    assert service.paper_note_repository.deleted_paper_ids == [paper_id]
+    assert service.paper_qa_repository.deleted_paper_ids == [paper_id]
     assert service.content_repository.deleted_paper_ids == [paper_id]
     assert service.repository.deleted_paper_ids == [paper_id]
     assert session.commit_calls == 1

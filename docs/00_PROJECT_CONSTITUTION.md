@@ -14,13 +14,20 @@ Project name: PaperPilot
 
 Active target: PaperPilot Complete Beta
 
-PaperPilot is a web-based AI reading workspace for academic PDF papers.
+PaperPilot is a web-based Chinese paper reading workspace for academic PDF papers.
 
 It helps users transform a PDF paper into a structured, searchable, evidence-grounded reading workflow.
 
-Fixed flow:
+Current working flow:
 
-Upload PDF → parse paper → generate paper map → ask grounded questions → save notes → export Markdown.
+Upload PDF → parse paper → prepare AI search → generate paper map → ask grounded questions → inspect sources and QA history
+
+Planned later extensions:
+
+- save notes
+- export Markdown
+- bounded reading agent tasks
+- evaluation report generation
 
 ## Why This Exists
 
@@ -41,10 +48,8 @@ PaperPilot is:
 1. A PDF paper reading workspace.
 2. A structured paper understanding tool.
 3. A grounded RAG application.
-4. A controlled AI reading agent.
-5. A note-taking and Markdown export tool.
-6. A deployable full-stack AI product.
-7. A project for demonstrating AI Agent, RAG, backend, frontend, and product engineering ability.
+4. A deployable full-stack AI product.
+5. A project for demonstrating AI system, backend, frontend, and product engineering ability.
 
 ## What PaperPilot Is Not
 
@@ -63,6 +68,7 @@ PaperPilot is not:
 11. A formula derivation engine.
 12. A figure or chart visual QA system.
 13. An enterprise knowledge base platform.
+14. A mock demo with no persistent product state.
 
 ## One-Version Rule
 
@@ -89,7 +95,7 @@ Future improvements are allowed only after Complete Beta is complete.
 
 ## Required Complete Beta Capabilities
 
-Complete Beta must support:
+Current Complete Beta work must support:
 
 1. Web frontend.
 2. PDF upload.
@@ -101,21 +107,27 @@ Complete Beta must support:
 8. Paper parsing status.
 9. Page-aware chunks.
 10. Section-aware metadata when possible.
-11. Embedding generation.
+11. AI search preparation via embeddings.
 12. Vector retrieval.
 13. Grounded question answering.
 14. Citations linked to source page and chunk.
 15. Paper map generation.
-16. Reading modes.
-17. Note saving.
-18. Markdown export.
-19. LLM provider abstraction.
-20. Mock provider for tests.
-21. Basic error handling.
-22. README.
-23. Architecture documentation.
-24. Deployment documentation.
-25. Smoke test checklist.
+16. Question history persistence.
+17. Citation and source inspection.
+18. LLM provider abstraction.
+19. Mock provider for tests.
+20. Basic error handling.
+21. README.
+22. Architecture documentation.
+23. Deployment documentation.
+24. Smoke test checklist.
+
+Planned later extensions:
+
+- persistent notes
+- Markdown export
+- bounded reading-agent tools
+- formal evaluation report
 
 ## Hard Stop Conditions
 
@@ -128,7 +140,7 @@ Stop and ask for review if a task requires:
 5. Cloud accounts or credentials.
 6. A new database or vector database.
 7. A new framework.
-8. Changing LLM provider strategy.
+8. Changing LLM provider strategy away from the locked route.
 9. Weakening citation requirements.
 10. Turning the product into a generic chatbot.
 11. Ambiguous product behavior.

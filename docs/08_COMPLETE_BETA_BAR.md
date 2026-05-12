@@ -48,13 +48,20 @@ The product is too small unless a user can complete this entire loop:
 2. Upload a PDF paper.
 3. Wait for parsing.
 4. Enter a reading workspace.
-5. See a paper map.
-6. Ask a question.
-7. Receive an answer with citations.
-8. Save a note.
-9. Export Markdown.
+5. Prepare AI search.
+6. See a paper map.
+7. Ask a question.
+8. Receive an answer with citations.
+9. Keep question history.
+10. Inspect source evidence.
+11. Delete or switch papers.
+12. Use the private beta again after refresh.
 
-If any of these are missing, Complete Beta is not done.
+Planned later extensions:
+
+13. Save a note.
+14. Export Markdown.
+15. Use bounded agent workflows.
 
 ## Required User-Facing Modules
 
@@ -64,14 +71,19 @@ Complete Beta must include:
 2. Upload flow.
 3. Paper list or library.
 4. Paper reading workspace.
-5. PDF viewer area.
-6. Paper Map tab.
-7. Ask tab.
-8. Read tab.
-9. Notes tab.
-10. Markdown export action.
-11. Visible loading states.
-12. Visible error states.
+5. PDF viewer area or equivalent reading surface.
+6. Paper map display in the reading workspace.
+7. Ask functionality.
+8. QA history.
+9. Source inspection.
+10. Visible loading states.
+11. Visible error states.
+
+Planned later:
+
+12. Notes.
+13. Markdown export.
+14. Read-tab style agent workflows.
 
 ## Required Backend Capabilities
 
@@ -86,8 +98,8 @@ Complete Beta must include:
 7. Vector retrieval.
 8. Grounded QA.
 9. Citation metadata.
-10. Note persistence.
-11. Markdown export.
+10. QA history persistence.
+11. Source inspection data.
 12. Provider abstraction.
 13. Mock provider for tests.
 14. Background job handling through Redis + RQ.
@@ -104,22 +116,6 @@ Complete Beta must include:
 6. Evidence pack construction.
 7. Citation-required answer schema.
 8. Unsupported-answer fallback.
-9. Retrieval debug visibility for development.
-
-## Required Agent Capabilities
-
-Complete Beta must include a controlled PaperReadingAgent that can conceptually:
-
-1. Search paper chunks.
-2. Read chunks.
-3. Read page text.
-4. Read section text.
-5. Read paper map.
-6. Save notes when user asks.
-7. List notes.
-8. Export notes.
-
-The agent must be bounded and evidence-first.
 
 ## Too-Small Warning Signs
 
@@ -127,8 +123,8 @@ The project is too small if:
 
 1. It is only a PDF upload plus chat box.
 2. It has no paper map.
-3. It has no persistent notes.
-4. It has no Markdown export.
+3. It has no persistent question history.
+4. It has no source inspection.
 5. It has no citations.
 6. It has no database.
 7. It has no background processing.

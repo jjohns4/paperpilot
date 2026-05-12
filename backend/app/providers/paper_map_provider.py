@@ -12,6 +12,7 @@ from pydantic import SecretStr
 from app.core.config import Settings
 from app.rag.paper_map_prompting import (
     PAPER_MAP_INSUFFICIENT_TEXT,
+    PaperMapSectionEvidenceBundle,
     build_paper_map_messages,
 )
 
@@ -89,9 +90,7 @@ class PaperMapProvider(Protocol):
         self,
         *,
         paper_id: str,
-        evidence_blocks: list[PaperMapEvidenceBlock],
-        retrieval_trace: list[PaperMapTraceInput],
-        section_titles: dict[str, str],
+        section_bundles: list[PaperMapSectionEvidenceBundle],
     ) -> PaperMapProviderResult:
         """Return a structured Paper Map based only on the provided evidence."""
 
@@ -215,31 +214,19 @@ class MockPaperMapProvider:
         return " ".join(text.split())[:limit]
 
     @classmethod
-    def _collect_task_citations(
+    def _section_from_bundle(
         cls,
-        retrieval_trace: list[PaperMapTraceInput],
-    ) -> dict[str, list[str]]:
-        task_citations: dict[str, list[str]] = {}
-        for item in retrieval_trace:
-            if not item.selected_for_map or not item.citation_id:
-                continue
-            task_citations.setdefault(item.task_name, [])
-            if item.citation_id not in task_citations[item.task_name]:
-                task_citations[item.task_name].append(item.citation_id)
-        return task_citations
-
-    @classmethod
-    def _section_from_task(
-        cls,
-        title: str,
-        task_name: str,
-        task_citations: dict[str, list[str]],
+        bundle: PaperMapSectionEvidenceBundle,
         evidence_by_citation: dict[str, PaperMapEvidenceBlock],
     ) -> PaperMapProviderSection:
-        citation_ids = task_citations.get(task_name, [])[:2]
+        citation_ids = [
+            block.citation_id
+            for block in bundle.evidence_blocks[: bundle.recommended_evidence_count]
+            if block.citation_id in evidence_by_citation
+        ]
         if not citation_ids:
             return PaperMapProviderSection(
-                title=title,
+                title=bundle.section_title,
                 summary=PAPER_MAP_INSUFFICIENT_TEXT,
                 items=[],
                 citation_ids=[],
@@ -247,24 +234,27 @@ class MockPaperMapProvider:
 
         primary_block = evidence_by_citation[citation_ids[0]]
         summary_prefix = {
-            "overview": "基于证据，这篇论文可以概括为：",
-            "research_problem": "基于证据，论文试图解决的问题是：",
-            "contributions": "基于证据，论文的核心贡献包括：",
-            "method_pipeline": "基于证据，方法流程可以概括为：",
-            "experiments": "基于证据，实验与结论主要表明：",
-            "limitations": "基于证据，论文呈现出的局限或不确定点包括：",
-            "reading_path": "基于证据，建议优先阅读：",
-        }.get(task_name, "基于证据，本部分主要说明：")
+            "one_sentence_summary": "这篇论文可以先这样理解：",
+            "research_problem": "这篇论文主要想解决的问题是：",
+            "core_contributions": "论文的核心贡献可以概括为：",
+            "method_pipeline": "论文的方法流程可以概括为：",
+            "experiments_and_findings": "实验与结论主要说明：",
+            "limitations": "论文的局限性与不确定点包括：",
+            "reading_suggestions": "建议优先这样阅读这篇论文：",
+        }.get(bundle.section_key, f"{bundle.section_title}：")
         summary = f"{summary_prefix}{cls._preview(primary_block.text)} {citation_ids[0]}"
         items = [
             PaperMapProviderSectionItem(
-                text=f"可结合这段证据阅读：{cls._preview(evidence_by_citation[citation_id].text)} {citation_id}",
+                text=(
+                    f"这一判断可结合证据阅读："
+                    f"{cls._preview(evidence_by_citation[citation_id].text)} {citation_id}"
+                ),
                 citation_ids=[citation_id],
             )
             for citation_id in citation_ids
         ]
         return PaperMapProviderSection(
-            title=title,
+            title=bundle.section_title,
             summary=summary,
             items=items,
             citation_ids=citation_ids,
@@ -296,58 +286,48 @@ class MockPaperMapProvider:
         self,
         *,
         paper_id: str,
-        evidence_blocks: list[PaperMapEvidenceBlock],
-        retrieval_trace: list[PaperMapTraceInput],
-        section_titles: dict[str, str],
+        section_bundles: list[PaperMapSectionEvidenceBundle],
     ) -> PaperMapProviderResult:
         del paper_id
-        evidence_by_citation = {block.citation_id: block for block in evidence_blocks}
-        task_citations = self._collect_task_citations(retrieval_trace)
+        evidence_by_citation = {
+            block.citation_id: block
+            for bundle in section_bundles
+            for block in bundle.evidence_blocks
+        }
+        bundle_by_key = {bundle.section_key: bundle for bundle in section_bundles}
 
         return PaperMapProviderResult(
-            one_sentence_summary=self._section_from_task(
-                section_titles["one_sentence_summary"],
-                "overview",
-                task_citations,
+            one_sentence_summary=self._section_from_bundle(
+                bundle_by_key["one_sentence_summary"],
                 evidence_by_citation,
             ),
-            research_problem=self._section_from_task(
-                section_titles["research_problem"],
-                "research_problem",
-                task_citations,
+            research_problem=self._section_from_bundle(
+                bundle_by_key["research_problem"],
                 evidence_by_citation,
             ),
-            contributions=self._section_from_task(
-                section_titles["contributions"],
-                "contributions",
-                task_citations,
+            contributions=self._section_from_bundle(
+                bundle_by_key["core_contributions"],
                 evidence_by_citation,
             ),
-            method_pipeline=self._section_from_task(
-                section_titles["method_pipeline"],
-                "method_pipeline",
-                task_citations,
+            method_pipeline=self._section_from_bundle(
+                bundle_by_key["method_pipeline"],
                 evidence_by_citation,
             ),
-            experiments=self._section_from_task(
-                section_titles["experiments"],
-                "experiments",
-                task_citations,
+            experiments=self._section_from_bundle(
+                bundle_by_key["experiments_and_findings"],
                 evidence_by_citation,
             ),
-            limitations=self._section_from_task(
-                section_titles["limitations"],
-                "limitations",
-                task_citations,
+            limitations=self._section_from_bundle(
+                bundle_by_key["limitations"],
                 evidence_by_citation,
             ),
-            suggested_reading_path=self._section_from_task(
-                section_titles["suggested_reading_path"],
-                "reading_path",
-                task_citations,
+            suggested_reading_path=self._section_from_bundle(
+                bundle_by_key["reading_suggestions"],
                 evidence_by_citation,
             ),
-            key_terms=self._build_key_terms(evidence_blocks),
+            key_terms=self._build_key_terms(
+                [block for bundle in section_bundles for block in bundle.evidence_blocks]
+            ),
         )
 
 
@@ -388,15 +368,11 @@ class _OpenAICompatiblePaperMapProvider:
         self,
         *,
         paper_id: str,
-        evidence_blocks: list[PaperMapEvidenceBlock],
-        retrieval_trace: list[PaperMapTraceInput],
-        section_titles: dict[str, str],
+        section_bundles: list[PaperMapSectionEvidenceBundle],
     ) -> PaperMapProviderResult:
         system_prompt, user_prompt = build_paper_map_messages(
             paper_id=paper_id,
-            evidence_blocks=evidence_blocks,
-            retrieval_trace=retrieval_trace,
-            section_titles=section_titles,
+            section_bundles=section_bundles,
         )
         try:
             response = self._client.chat.completions.create(

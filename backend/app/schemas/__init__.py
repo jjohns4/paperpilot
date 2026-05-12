@@ -1,7 +1,8 @@
 """API schemas for PaperPilot backend."""
 
+from app.schemas.agent import AgentTaskListResponse, AgentTaskResponse, CreateAgentTaskRequest
+from app.schemas.note import NoteAppendRequest, NoteResponse, NoteUpdateRequest
 from app.schemas.paper import (
-    Citation,
     PaperChunkResponse,
     PaperChunksResponse,
     PaperListResponse,
@@ -11,6 +12,11 @@ from app.schemas.paper import (
     PaperStatus,
     PaperUploadResponse,
     QAAnswer,
+    QACitationPreview,
+    QAEvidencePreview,
+    QAHistoryClearResponse,
+    QAHistoryInteraction,
+    QAHistoryResponse,
     QARequest,
     RetrievedChunk,
     RetrievalRequest,
@@ -25,9 +31,16 @@ from app.schemas.paper_map import (
 )
 
 __all__ = [
+    "AgentTaskListResponse",
+    "AgentTaskResponse",
+    "CreateAgentTaskRequest",
+    "NoteAppendRequest",
+    "NoteResponse",
+    "NoteUpdateRequest",
     "PaperChunkResponse",
     "PaperChunksResponse",
-    "Citation",
+    "QACitationPreview",
+    "QAEvidencePreview",
     "PaperListResponse",
     "PaperPageResponse",
     "PaperPagesResponse",
@@ -35,6 +48,9 @@ __all__ = [
     "PaperStatus",
     "PaperUploadResponse",
     "QAAnswer",
+    "QAHistoryClearResponse",
+    "QAHistoryInteraction",
+    "QAHistoryResponse",
     "QARequest",
     "RetrievedChunk",
     "RetrievalRequest",

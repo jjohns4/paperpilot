@@ -174,6 +174,8 @@ Real provider policy:
 - Optional OpenAI compatibility may remain in the abstraction, but OpenAI is not the documented default route.
 - Providers do not silently fall back to another model; if a model is unavailable or the API key is missing, the backend raises a clear configuration error.
 - Live provider availability is validated by human smoke, not by offline tests.
+- Existing papers that were previously embedded or mapped with `mock` should be deleted or re-generated before real DashScope smoke.
+- `AI ready` by itself does not prove real model usage; verify stored provenance matches `dashscope` and the expected model ids.
 
 Manual real DashScope smoke:
 
@@ -181,8 +183,12 @@ Manual real DashScope smoke:
 2. Set `DASHSCOPE_API_KEY` in `.env`.
 3. Set `QA_PROVIDER=dashscope`, `PAPER_MAP_PROVIDER=dashscope`, and `EMBEDDING_PROVIDER=dashscope`.
 4. Keep `QA_MODEL=qwen-plus`, `PAPER_MAP_MODEL=qwen-plus`, `EMBEDDING_MODEL=text-embedding-v4`, and `EMBEDDING_DIMENSION=1536`.
-5. Start backend dependencies and the API normally.
-6. Run the regular upload -> parse -> embeddings -> QA -> Paper Map flow against a small paper.
+5. Run `python scripts/check_provider_config.py` and confirm the printed config matches the intended DashScope route without exposing secrets.
+6. Delete any papers that were previously prepared with `mock` embeddings or `mock` Paper Maps.
+7. Start backend dependencies and the API normally.
+8. Run the regular upload -> parse -> embeddings -> QA -> Paper Map flow against a small paper.
+9. Confirm paper embedding provenance reports `embedding_provider=dashscope` and the expected embedding model.
+10. Confirm Paper Map responses report `provider=dashscope` and the expected Paper Map model.
 
 This repo does not claim live DashScope validation is complete; the manual smoke is still required after the human configures credentials.
 
@@ -232,6 +238,7 @@ Paper Map notes:
 - Evidence quotes may remain in the paper's original language.
 - The default local provider is `PAPER_MAP_PROVIDER=mock`.
 - `PAPER_MAP_PROVIDER=dashscope` is the canonical real route and is not exercised by offline tests.
+- Stored Paper Maps include provider/model provenance and failed maps keep an internal failure reason code for smoke validation.
 - Retrieval trace stays internal/secondary backend data rather than primary product content.
 - Stage 4E-1 is backend-only. No frontend code is changed in this stage.
 - Stage 4A does not claim real evaluation metrics.

@@ -66,12 +66,20 @@ export type PaperChunksResponse = {
 
 export type Citation = {
   citation_id: string;
-  chunk_id: string;
-  chunk_index: number;
   page_start: number;
   page_end: number;
+  page_label?: string | null;
   section: string | null;
   quote_preview: string;
+};
+
+export type QAEvidence = {
+  citation_id?: string | null;
+  page_start: number;
+  page_end: number;
+  page_label?: string | null;
+  section: string | null;
+  text: string;
 };
 
 export type RetrievedChunk = {
@@ -100,10 +108,41 @@ export type QAAnswer = {
   query: string;
   answer: string;
   unsupported: boolean;
+  reason_code: string | null;
+  provider: string | null;
+  model: string | null;
+  interaction_id: string | null;
+  created_at: string | null;
   citations: Citation[];
-  evidence_chunks: RetrievedChunk[];
+  evidence_chunks: QAEvidence[];
   retrieval_mode: RetrievalMode;
   top_k: number;
+};
+
+export type QAInteractionStatus = "answered" | "unsupported" | "failed";
+
+export type QAInteraction = {
+  id: string;
+  paper_id: string;
+  question: string;
+  answer: string;
+  status: QAInteractionStatus;
+  error_code: string | null;
+  error_message: string | null;
+  citations: Citation[];
+  evidence: QAEvidence[];
+  created_at: string;
+};
+
+export type QAHistoryResponse = {
+  interactions: QAInteraction[];
+};
+
+export type QAClearHistoryResponse = {
+  deleted: boolean;
+  paper_id: string;
+  deleted_count: number;
+  message: string;
 };
 
 export type PaperMapCitation = {
@@ -112,6 +151,7 @@ export type PaperMapCitation = {
   chunk_index: number;
   page_start: number;
   page_end: number;
+  page_label?: string | null;
   section: string | null;
   quote_preview: string;
 };
@@ -144,6 +184,13 @@ export type PaperMapRetrievalTraceItem = {
   lexical_score: number | null;
 };
 
+export type PaperNote = {
+  paper_id: string;
+  content_markdown: string;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
 export type PaperMapResponse = {
   paper_id: string;
   status: "generated" | "failed";
@@ -158,4 +205,32 @@ export type PaperMapResponse = {
   citations: PaperMapCitation[];
   retrieval_trace: PaperMapRetrievalTraceItem[];
   generated_at: string | null;
+};
+
+export type AgentTaskStatus = "queued" | "running" | "completed" | "failed";
+
+export type AgentTaskCitation = {
+  citation_id: string;
+  page_start: number;
+  page_end: number;
+  section_hint: string | null;
+  quote_preview: string;
+};
+
+export type AgentTask = {
+  id: string;
+  paper_id: string;
+  task_type: string;
+  status: AgentTaskStatus;
+  user_instruction: string | null;
+  result_markdown: string | null;
+  citations_json: AgentTaskCitation[] | null;
+  error_message: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  completed_at: string | null;
+};
+
+export type AgentTaskListResponse = {
+  tasks: AgentTask[];
 };

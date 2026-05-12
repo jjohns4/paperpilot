@@ -6,7 +6,8 @@ from pathlib import Path
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+ENV_FILE = PROJECT_ROOT / ".env"
 
 
 class Settings(BaseSettings):
@@ -16,7 +17,7 @@ class Settings(BaseSettings):
         env_prefix="",
         case_sensitive=False,
         extra="ignore",
-        env_file=ROOT_ENV_FILE,
+        env_file=str(ENV_FILE),
         env_file_encoding="utf-8",
     )
 
@@ -60,6 +61,11 @@ class Settings(BaseSettings):
     paper_map_max_evidence_chunks: int = 12
     paper_map_max_context_chars: int = 12000
     paper_map_temperature: float = 0.0
+    agent_provider: str = "mock"
+    agent_model: str = "qwen-plus"
+    agent_temperature: float = 0.0
+    agent_top_k_per_query: int = 5
+    agent_max_context_chars: int = 16000
 
     @field_validator("cors_allowed_origins", mode="before")
     @classmethod
@@ -90,6 +96,8 @@ class Settings(BaseSettings):
         "paper_map_top_k_per_query",
         "paper_map_max_evidence_chunks",
         "paper_map_max_context_chars",
+        "agent_top_k_per_query",
+        "agent_max_context_chars",
     )
     @classmethod
     def validate_positive_retrieval_ints(cls, value: int) -> int:
@@ -128,6 +136,16 @@ class Settings(BaseSettings):
             raise ValueError(
                 "PAPER_MAP_PROVIDER must be 'mock', 'dashscope', or 'openai'."
             )
+        return normalized
+
+    @field_validator("agent_provider")
+    @classmethod
+    def validate_agent_provider(cls, value: str) -> str:
+        """Require a supported agent provider."""
+
+        normalized = value.strip().lower()
+        if normalized not in {"mock", "dashscope", "openai"}:
+            raise ValueError("AGENT_PROVIDER must be 'mock', 'dashscope', or 'openai'.")
         return normalized
 
     @field_validator("embedding_provider")
@@ -170,6 +188,15 @@ class Settings(BaseSettings):
 
         if not 0.0 <= value <= 1.0:
             raise ValueError("PAPER_MAP_TEMPERATURE must be between 0 and 1.")
+        return value
+
+    @field_validator("agent_temperature")
+    @classmethod
+    def validate_agent_temperature(cls, value: float) -> float:
+        """Require a bounded agent temperature."""
+
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("AGENT_TEMPERATURE must be between 0 and 1.")
         return value
 
     @model_validator(mode="after")

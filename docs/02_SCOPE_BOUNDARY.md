@@ -4,11 +4,11 @@
 
 This document prevents scope creep.
 
-PaperPilot Complete Beta must be focused enough to finish, deploy, demo, and defend in interviews.
+PaperPilot Complete Beta must stay focused enough to finish, deploy, demo, and defend in interviews.
 
 ## In Scope
 
-The following are in scope:
+The following are in scope for the current product baseline:
 
 1. Single-paper PDF upload.
 2. PDF text extraction.
@@ -19,13 +19,18 @@ The following are in scope:
 7. Evidence-first grounded QA.
 8. Citation display.
 9. Paper map generation.
-10. Reading modes.
-11. Note saving.
-12. Markdown export.
-13. LLM provider abstraction.
-14. Mock provider for tests.
-15. Basic deployment path.
-16. Basic smoke test checklist.
+10. QA history persistence.
+11. Source inspection.
+12. Reading workspace layout.
+13. Private beta token gate.
+14. Basic deployment path.
+15. Basic smoke test checklist.
+
+Planned later:
+
+16. Notes.
+17. Markdown export.
+18. Bounded agent tools.
 
 ## Out of Scope
 
@@ -54,11 +59,11 @@ The following are out of scope:
 
 ## Defer Rule
 
-If a feature is useful but not required for the fixed flow, defer it.
+If a feature is useful but not required for the current fixed flow, defer it.
 
-Fixed flow:
+Current fixed flow:
 
-Upload PDF → parse paper → generate paper map → ask grounded questions → save notes → export Markdown.
+Upload PDF → parse paper → prepare AI search → generate paper map → ask grounded questions → inspect sources / QA history
 
 ## Cut Rule
 
@@ -69,4 +74,4 @@ Cut a feature if it:
 3. Delays the complete beta.
 4. Requires major new infrastructure.
 5. Makes the product harder to explain in interviews.
-6. Does not improve user reading workflow.
+6. Does not improve the user reading workflow.
