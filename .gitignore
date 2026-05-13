@@ -8,6 +8,10 @@ AGENTS.md
 .claude/
 .codex/
 *.gitkeep
+backend/AGENTS.md
+backend/README.md
+frontend/AGENTS.md
+frontend/README.md
 
 # Python
 __pycache__/
@@ -45,9 +49,8 @@ docs/assets/*
 docs/assets/screenshots/*
 !docs/assets/screenshots/*.png
 
-# Real eval inputs/outputs stay local
-eval/real_questions.json
-eval/results/*
+# Real eval stays local
+eval/
 
 # Editor
 .vscode/*
