@@ -6,6 +6,7 @@
 .env.*
 !.env.example
 AGENTS.md
+.gitkeep
 
 __pycache__/
 *.py[cod]
@@ -30,9 +31,7 @@ uploads/
 storage/*
 !storage/
 !storage/uploads/
-!storage/uploads/.gitkeep
 storage/uploads/*
-!storage/uploads/.gitkeep
 data/
 *.sqlite3
 *.db
@@ -47,10 +46,8 @@ docs/assets/screenshots/pdf_viewer.png
 docs/assets/screenshots/qa.png
 docs/assets/screenshots/paper_map.png
 !docs/assets/screenshots/*.png
-!docs/assets/screenshots/.gitkeep
 eval/real_questions.json
 eval/results/*
-!eval/results/.gitkeep
 
 .vscode/*
 !.vscode/extensions.json
