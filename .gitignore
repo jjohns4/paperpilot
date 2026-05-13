@@ -1,13 +1,15 @@
+# System / local files
 .DS_Store
-.agents/
-.claude/
-.codex/
 .env
 .env.*
 !.env.example
 AGENTS.md
-.gitkeep
+.agents/
+.claude/
+.codex/
+*.gitkeep
 
+# Python
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -19,6 +21,7 @@ dist/
 build/
 *.egg-info/
 
+# Node / frontend
 node_modules/
 .next/
 out/
@@ -27,27 +30,25 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# Local data
 uploads/
-storage/*
-!storage/
-!storage/uploads/
-storage/uploads/*
+storage/
 data/
 *.sqlite3
 *.db
 
+# Docs: keep markdown out of git, but allow public screenshots
 docs/*
 !docs/assets/
 docs/assets/*
 !docs/assets/screenshots/
 docs/assets/screenshots/*
-docs/assets/screenshots/workspace.png
-docs/assets/screenshots/pdf_viewer.png
-docs/assets/screenshots/qa.png
-docs/assets/screenshots/paper_map.png
 !docs/assets/screenshots/*.png
+
+# Real eval inputs/outputs stay local
 eval/real_questions.json
 eval/results/*
 
+# Editor
 .vscode/*
 !.vscode/extensions.json
