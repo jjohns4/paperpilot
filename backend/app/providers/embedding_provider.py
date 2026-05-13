@@ -8,6 +8,12 @@ from typing import Protocol
 from pydantic import SecretStr
 
 from app.core.config import Settings
+from app.core.outbound_proxy import (
+    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+    OutboundProxyConfigurationError,
+    is_proxy_configuration_error,
+)
+from app.providers.http_client import build_openai_compatible_http_client
 
 
 class EmbeddingProvider(Protocol):
@@ -66,6 +72,8 @@ class _OpenAICompatibleEmbeddingProvider:
         dimension: int,
         missing_key_message: str,
         provider_label: str,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         resolved_api_key = _resolve_api_key(api_key)
 
@@ -82,6 +90,13 @@ class _OpenAICompatibleEmbeddingProvider:
         client_kwargs = {"api_key": resolved_api_key}
         if base_url is not None:
             client_kwargs["base_url"] = base_url
+        try:
+            client_kwargs["http_client"] = build_openai_compatible_http_client(
+                outbound_proxy=outbound_proxy,
+                trust_env_proxy=trust_env_proxy,
+            )
+        except OutboundProxyConfigurationError as exc:
+            raise EmbeddingProviderConfigurationError(str(exc)) from exc
 
         self.dimension = dimension
         self.model_name = model_name
@@ -95,6 +110,10 @@ class _OpenAICompatibleEmbeddingProvider:
                 extra_body={"dimension": self.dimension},
             )
         except Exception as exc:
+            if is_proxy_configuration_error(exc):
+                raise EmbeddingProviderConfigurationError(
+                    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+                ) from exc
             raise EmbeddingProviderError(
                 f"Embedding provider call failed: {exc}",
             ) from exc
@@ -128,6 +147,8 @@ class DashScopeEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
         base_url: str,
         model_name: str,
         dimension: int,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -138,6 +159,8 @@ class DashScopeEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
                 "DASHSCOPE_API_KEY is required when EMBEDDING_PROVIDER=dashscope."
             ),
             provider_label="dashscope",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
@@ -159,6 +182,8 @@ class OpenAIEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
         api_key: SecretStr | str | None,
         model_name: str,
         dimension: int,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -169,6 +194,8 @@ class OpenAIEmbeddingProvider(_OpenAICompatibleEmbeddingProvider):
                 "OPENAI_API_KEY must be configured when EMBEDDING_PROVIDER=openai."
             ),
             provider_label="openai",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
 
@@ -184,12 +211,16 @@ def get_embedding_provider(settings: Settings) -> EmbeddingProvider:
             base_url=settings.dashscope_base_url,
             model_name=settings.embedding_model,
             dimension=settings.embedding_dimension,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     if provider_name == "openai":
         return OpenAIEmbeddingProvider(
             api_key=settings.openai_api_key,
             model_name=settings.embedding_model,
             dimension=settings.embedding_dimension,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     raise EmbeddingProviderConfigurationError(
         f"Unsupported EMBEDDING_PROVIDER value: {settings.embedding_provider}",

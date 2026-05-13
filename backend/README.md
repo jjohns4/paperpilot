@@ -156,7 +156,7 @@ curl http://127.0.0.1:8000/api/papers/<paper_id>/paper-map \
 Local mock embedding flow:
 
 ```bash
-cp .env.example .env
+# edit .env directly
 # keep EMBEDDING_PROVIDER=mock for local no-key runs
 # keep EMBEDDING_DIMENSION=1536 because the Stage 3A pgvector schema is locked to vector(1536)
 # keep QA_PROVIDER=mock and PAPER_MAP_PROVIDER=mock in tests and offline development
@@ -179,7 +179,7 @@ Real provider policy:
 
 Manual real DashScope smoke:
 
-1. Copy `.env.example` to `.env`.
+1. Edit `.env` directly.
 2. Set `DASHSCOPE_API_KEY` in `.env`.
 3. Set `QA_PROVIDER=dashscope`, `PAPER_MAP_PROVIDER=dashscope`, and `EMBEDDING_PROVIDER=dashscope`.
 4. Keep `QA_MODEL=qwen-plus`, `PAPER_MAP_MODEL=qwen-plus`, `EMBEDDING_MODEL=text-embedding-v4`, and `EMBEDDING_DIMENSION=1536`.
@@ -196,13 +196,6 @@ CORS note:
 
 - `CORS_ALLOWED_ORIGINS` must be a JSON array because `Settings.cors_allowed_origins` is `list[str]`.
 - Example: `CORS_ALLOWED_ORIGINS=["http://localhost:3000","http://127.0.0.1:3000"]`
-
-Run lightweight parsing metrics on local sample PDFs:
-
-```bash
-mkdir -p ../eval/sample_papers
-python scripts/eval_parsing.py --input-dir ../eval/sample_papers --output ../eval/results/parsing_metrics.json
-```
 
 Manual Stage 3B flow:
 
@@ -242,32 +235,7 @@ Paper Map notes:
 - Retrieval trace stays internal/secondary backend data rather than primary product content.
 - Stage 4E-1 is backend-only. No frontend code is changed in this stage.
 - Stage 4A does not claim real evaluation metrics.
-
-Manual Stage 3B-Eval-lite flow:
-
-1. Upload a PDF.
-2. Wait for `paper.status=ready`.
-3. Enqueue embeddings.
-4. Wait for `paper.embedding_status=ready`.
-5. Prepare `../eval/retrieval_questions.json`.
-6. Run:
-
-```bash
-python scripts/eval_retrieval.py \
-  --paper-id <paper_id> \
-  --questions ../eval/retrieval_questions.json \
-  --output ../eval/results/retrieval_metrics.json \
-  --modes hybrid,vector,lexical \
-  --top-k 5
-```
-
-Notes:
-
-- Stage 3B-Eval-lite measures retrieval only.
-- It does not measure answer quality or hallucination.
-- Generated metrics depend on the provided question set.
-- The current `chunk_recall_at_k` metric is question-level: it counts a hit when any returned `chunk_index` matches a labeled gold chunk for that question.
-- It is not a full multi-label recall over all relevant chunks.
+- Real evaluation is documented in `../eval/README.md` and `../docs/14_REAL_EVALUATION_PLAN.md`.
 
 ## Governing Docs
 

@@ -1,18 +1,12 @@
-import { AgentPanel } from "@/components/AgentPanel";
 import { AskPanel } from "@/components/AskPanel";
 import { NotesPanel } from "@/components/NotesPanel";
 import { ReadinessCard } from "@/components/ReadinessCard";
 import { getPaperDisplayTitle } from "@/lib/format";
-import type { AgentTask, Citation, Paper, QAInteraction } from "@/lib/types";
-
-type CitationItem = {
-  citation_id: string;
-  page_start: number;
-  page_end: number;
-  page_label?: string | null;
-  section: string | null;
-  quote_preview: string;
-};
+import type {
+  Citation,
+  Paper,
+  QAInteraction,
+} from "@/lib/types";
 
 type AskReadiness = {
   title: string;
@@ -21,7 +15,7 @@ type AskReadiness = {
   canGenerateEmbeddings: boolean;
 };
 
-export type RightTab = "ask" | "agent" | "notes";
+export type RightTab = "ask" | "notes";
 
 type RightWorkspaceTabsProps = {
   selectedPaper: Paper | null;
@@ -53,13 +47,6 @@ type RightWorkspaceTabsProps = {
   onNoteContentChange: (value: string) => void;
   onSaveNote: () => void;
   onExportMarkdown: () => void;
-  agentTasks: AgentTask[];
-  isLoadingAgentTasks: boolean;
-  isCreatingAgentTask: boolean;
-  agentErrorMessage: string | null;
-  onCreateAgentTask: (instruction: string | null) => void;
-  onSelectAgentCitation: (citation: CitationItem) => void;
-  onAddAgentResultToNote: (task: AgentTask) => void;
 };
 
 export function RightWorkspaceTabs({
@@ -92,13 +79,6 @@ export function RightWorkspaceTabs({
   onNoteContentChange,
   onSaveNote,
   onExportMarkdown,
-  agentTasks,
-  isLoadingAgentTasks,
-  isCreatingAgentTask,
-  agentErrorMessage,
-  onCreateAgentTask,
-  onSelectAgentCitation,
-  onAddAgentResultToNote,
 }: RightWorkspaceTabsProps) {
   const isReady =
     selectedPaper?.status === "ready" &&
@@ -115,33 +95,55 @@ export function RightWorkspaceTabs({
         <section className="empty-state-card quiet-assistant-state">
           <h3>选择论文后可使用 AI 阅读助手。</h3>
         </section>
-      ) : isReady ? (
+      ) : (
         <>
           <div className="right-tab-bar">
             <button
               type="button"
               className={`right-tab-button ${rightTab === "ask" ? "active" : ""}`}
+              disabled={!isReady}
+              title={
+                isReady ? undefined : "请先完成 AI 检索准备。"
+              }
               onClick={() => onChangeRightTab("ask")}
             >
               提问
             </button>
             <button
               type="button"
-              className={`right-tab-button ${rightTab === "agent" ? "active" : ""}`}
-              onClick={() => onChangeRightTab("agent")}
-            >
-              精读
-            </button>
-            <button
-              type="button"
               className={`right-tab-button ${rightTab === "notes" ? "active" : ""}`}
+              disabled={!isReady}
+              title={
+                isReady ? undefined : "请先完成 AI 检索准备。"
+              }
               onClick={() => onChangeRightTab("notes")}
             >
               笔记
             </button>
           </div>
 
-          {rightTab === "ask" ? (
+          {!isReady ? (
+            <ReadinessCard
+              eyebrow="AI 阅读助手"
+              title={askReadiness.title}
+              message={askReadiness.message}
+              tone={askReadiness.tone}
+              actions={
+                askReadiness.canGenerateEmbeddings ? (
+                  <button
+                    type="button"
+                    className="primary-action"
+                    onClick={onGenerateEmbeddings}
+                    disabled={isStartingEmbeddings}
+                  >
+                    {selectedPaper?.embedding_status === "failed"
+                      ? "重新准备 AI 检索"
+                      : "准备 AI 检索"}
+                  </button>
+                ) : null
+              }
+            />
+          ) : rightTab === "ask" ? (
             <AskPanel
               paperTitle={getPaperDisplayTitle(selectedPaper)}
               paperStatusLabel="AI 就绪"
@@ -159,16 +161,6 @@ export function RightWorkspaceTabs({
               onSelectCitation={onSelectQaCitation}
               onAddToNote={onAddQaToNote}
             />
-          ) : rightTab === "agent" ? (
-            <AgentPanel
-              agentTasks={agentTasks}
-              isLoading={isLoadingAgentTasks}
-              isCreating={isCreatingAgentTask}
-              errorMessage={agentErrorMessage}
-              onCreate={onCreateAgentTask}
-              onSelectCitation={onSelectAgentCitation}
-              onAddToNote={onAddAgentResultToNote}
-            />
           ) : (
             <NotesPanel
               noteContent={noteContent}
@@ -184,27 +176,6 @@ export function RightWorkspaceTabs({
             />
           )}
         </>
-      ) : (
-        <ReadinessCard
-          eyebrow="AI 阅读助手"
-          title={askReadiness.title}
-          message={askReadiness.message}
-          tone={askReadiness.tone}
-          actions={
-            askReadiness.canGenerateEmbeddings ? (
-              <button
-                type="button"
-                className="primary-action"
-                onClick={onGenerateEmbeddings}
-                disabled={isStartingEmbeddings}
-              >
-                {selectedPaper?.embedding_status === "failed"
-                  ? "重新准备 AI 检索"
-                  : "准备 AI 检索"}
-              </button>
-            ) : null
-          }
-        />
       )}
     </aside>
   );

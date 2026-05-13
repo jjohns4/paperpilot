@@ -33,6 +33,8 @@ def main() -> None:
         "embedding_dimension": settings.embedding_dimension,
         "dashscope_base_url": settings.dashscope_base_url,
         "dashscope_api_key_present": _secret_present(settings.dashscope_api_key),
+        "paperpilot_outbound_proxy_configured": bool(settings.paperpilot_outbound_proxy),
+        "paperpilot_trust_env_proxy": settings.paperpilot_trust_env_proxy,
     }
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 

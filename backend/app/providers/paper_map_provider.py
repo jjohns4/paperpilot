@@ -10,6 +10,12 @@ from typing import Protocol
 from pydantic import SecretStr
 
 from app.core.config import Settings
+from app.core.outbound_proxy import (
+    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+    OutboundProxyConfigurationError,
+    is_proxy_configuration_error,
+)
+from app.providers.http_client import build_openai_compatible_http_client
 from app.rag.paper_map_prompting import (
     PAPER_MAP_INSUFFICIENT_TEXT,
     PaperMapSectionEvidenceBundle,
@@ -103,10 +109,49 @@ class PaperMapProviderError(RuntimeError):
     """Raised when a Paper Map provider call fails or returns invalid data."""
 
 
+_NORMALIZED_CITATION_PATTERN = re.compile(
+    r"\[(\d+)\]|(?:citation|cit|source|来源)\s*[_:-]?\s*(\d+)|^\s*(\d+)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _default_section_title(section_key: str) -> str:
+    return section_key.replace("_", " ").title()
+
+
 def _normalize_citation_ids(values: object) -> list[str]:
-    if not isinstance(values, list) or not all(isinstance(item, str) for item in values):
-        raise PaperMapProviderError("Paper Map provider returned invalid citation ids.")
-    return list(values)
+    if values is None:
+        return []
+
+    raw_items = values if isinstance(values, list) else [values]
+    normalized: list[str] = []
+    seen: set[str] = set()
+
+    for item in raw_items:
+        matches: list[str] = []
+        if isinstance(item, int) and item > 0:
+            matches = [str(item)]
+        elif isinstance(item, float) and item.is_integer() and item > 0:
+            matches = [str(int(item))]
+        elif isinstance(item, str):
+            stripped = item.strip()
+            if not stripped:
+                continue
+            matches = [
+                group
+                for match in _NORMALIZED_CITATION_PATTERN.finditer(stripped)
+                for group in match.groups()
+                if group
+            ]
+
+        for match in matches:
+            citation_id = f"[{int(match)}]"
+            if citation_id in seen:
+                continue
+            seen.add(citation_id)
+            normalized.append(citation_id)
+
+    return normalized
 
 
 def _resolve_api_key(api_key: SecretStr | str | None) -> str:
@@ -135,27 +180,41 @@ def _extract_message_content(content: object) -> str:
 
 def _parse_section(section_key: str, payload: object) -> PaperMapProviderSection:
     if not isinstance(payload, dict):
-        raise PaperMapProviderError(
-            f"Paper Map provider returned an invalid section payload for {section_key}.",
+        return PaperMapProviderSection(
+            title=_default_section_title(section_key),
+            summary=PAPER_MAP_INSUFFICIENT_TEXT,
+            items=[],
+            citation_ids=[],
         )
 
-    title = str(payload.get("title", "")).strip() or section_key.replace("_", " ").title()
-    summary = str(payload.get("summary", "")).strip() or PAPER_MAP_INSUFFICIENT_TEXT
-    raw_items = payload.get("items", [])
+    title = str(payload.get("title", "")).strip() or _default_section_title(section_key)
+    summary = (
+        str(payload.get("content", "")).strip()
+        or str(payload.get("summary", "")).strip()
+        or PAPER_MAP_INSUFFICIENT_TEXT
+    )
+    raw_items = payload.get("key_points", payload.get("items", []))
     if not isinstance(raw_items, list):
-        raise PaperMapProviderError(
-            f"Paper Map provider returned invalid items for {section_key}.",
-        )
+        raw_items = []
 
     items: list[PaperMapProviderSectionItem] = []
     for item in raw_items:
         if not isinstance(item, dict):
-            raise PaperMapProviderError(
-                f"Paper Map provider returned an invalid item for {section_key}.",
-            )
+            if isinstance(item, str) and item.strip():
+                items.append(
+                    PaperMapProviderSectionItem(
+                        text=item.strip(),
+                        citation_ids=[],
+                    )
+                )
+            continue
         items.append(
             PaperMapProviderSectionItem(
-                text=str(item.get("text", "")).strip() or PAPER_MAP_INSUFFICIENT_TEXT,
+                text=(
+                    str(item.get("text", "")).strip()
+                    or str(item.get("content", "")).strip()
+                    or PAPER_MAP_INSUFFICIENT_TEXT
+                ),
                 citation_ids=_normalize_citation_ids(item.get("citation_ids", [])),
             )
         )
@@ -170,15 +229,26 @@ def _parse_section(section_key: str, payload: object) -> PaperMapProviderSection
 
 def _parse_key_terms(payload: object) -> list[PaperMapProviderSectionItem]:
     if not isinstance(payload, list):
-        raise PaperMapProviderError("Paper Map provider returned invalid key_terms.")
+        return []
 
     key_terms: list[PaperMapProviderSectionItem] = []
     for item in payload:
         if not isinstance(item, dict):
-            raise PaperMapProviderError("Paper Map provider returned an invalid key_terms item.")
+            if isinstance(item, str) and item.strip():
+                key_terms.append(
+                    PaperMapProviderSectionItem(
+                        text=item.strip(),
+                        citation_ids=[],
+                    )
+                )
+            continue
         key_terms.append(
             PaperMapProviderSectionItem(
-                text=str(item.get("text", "")).strip() or PAPER_MAP_INSUFFICIENT_TEXT,
+                text=(
+                    str(item.get("text", "")).strip()
+                    or str(item.get("content", "")).strip()
+                    or PAPER_MAP_INSUFFICIENT_TEXT
+                ),
                 citation_ids=_normalize_citation_ids(item.get("citation_ids", [])),
             )
         )
@@ -342,6 +412,8 @@ class _OpenAICompatiblePaperMapProvider:
         temperature: float,
         missing_key_message: str,
         provider_label: str,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         resolved_api_key = _resolve_api_key(api_key)
 
@@ -358,6 +430,13 @@ class _OpenAICompatiblePaperMapProvider:
         client_kwargs = {"api_key": resolved_api_key}
         if base_url is not None:
             client_kwargs["base_url"] = base_url
+        try:
+            client_kwargs["http_client"] = build_openai_compatible_http_client(
+                outbound_proxy=outbound_proxy,
+                trust_env_proxy=trust_env_proxy,
+            )
+        except OutboundProxyConfigurationError as exc:
+            raise PaperMapProviderConfigurationError(str(exc)) from exc
 
         self.model_name = model_name
         self.temperature = temperature
@@ -385,6 +464,10 @@ class _OpenAICompatiblePaperMapProvider:
                 response_format={"type": "json_object"},
             )
         except Exception as exc:
+            if is_proxy_configuration_error(exc):
+                raise PaperMapProviderConfigurationError(
+                    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+                ) from exc
             lowered = str(exc).lower()
             if any(
                 marker in lowered
@@ -422,6 +505,8 @@ class DashScopePaperMapProvider(_OpenAICompatiblePaperMapProvider):
         base_url: str,
         model_name: str,
         temperature: float,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -432,6 +517,8 @@ class DashScopePaperMapProvider(_OpenAICompatiblePaperMapProvider):
                 "DASHSCOPE_API_KEY is required when PAPER_MAP_PROVIDER=dashscope."
             ),
             provider_label="dashscope",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
 
@@ -443,6 +530,8 @@ class OpenAIPaperMapProvider(_OpenAICompatiblePaperMapProvider):
         api_key: SecretStr | str | None,
         model_name: str,
         temperature: float,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -451,6 +540,8 @@ class OpenAIPaperMapProvider(_OpenAICompatiblePaperMapProvider):
             temperature=temperature,
             missing_key_message="OPENAI_API_KEY must be configured when PAPER_MAP_PROVIDER=openai.",
             provider_label="openai",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
 
@@ -466,12 +557,16 @@ def get_paper_map_provider(settings: Settings) -> PaperMapProvider:
             base_url=settings.dashscope_base_url,
             model_name=settings.paper_map_model,
             temperature=settings.paper_map_temperature,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     if provider_name == "openai":
         return OpenAIPaperMapProvider(
             api_key=settings.openai_api_key,
             model_name=settings.paper_map_model,
             temperature=settings.paper_map_temperature,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     raise PaperMapProviderConfigurationError(
         f"Unsupported PAPER_MAP_PROVIDER value: {settings.paper_map_provider}",

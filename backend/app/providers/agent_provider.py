@@ -9,6 +9,12 @@ from typing import Protocol
 from pydantic import SecretStr
 
 from app.core.config import Settings
+from app.core.outbound_proxy import (
+    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+    OutboundProxyConfigurationError,
+    is_proxy_configuration_error,
+)
+from app.providers.http_client import build_openai_compatible_http_client
 from app.rag.agent_prompting import (
     AGENT_INSUFFICIENT_TEXT,
     AgentEvidenceBlock,
@@ -197,6 +203,8 @@ class _OpenAICompatibleAgentProvider:
         temperature: float,
         missing_key_message: str,
         provider_label: str,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         resolved_api_key = _resolve_api_key(api_key)
 
@@ -213,6 +221,13 @@ class _OpenAICompatibleAgentProvider:
         client_kwargs = {"api_key": resolved_api_key}
         if base_url is not None:
             client_kwargs["base_url"] = base_url
+        try:
+            client_kwargs["http_client"] = build_openai_compatible_http_client(
+                outbound_proxy=outbound_proxy,
+                trust_env_proxy=trust_env_proxy,
+            )
+        except OutboundProxyConfigurationError as exc:
+            raise AgentProviderConfigurationError(str(exc)) from exc
 
         self.model_name = model_name
         self.temperature = temperature
@@ -243,6 +258,10 @@ class _OpenAICompatibleAgentProvider:
                 ],
             )
         except Exception as exc:
+            if is_proxy_configuration_error(exc):
+                raise AgentProviderConfigurationError(
+                    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+                ) from exc
             lowered = str(exc).lower()
             if any(
                 marker in lowered
@@ -282,6 +301,8 @@ class DashScopeAgentProvider(_OpenAICompatibleAgentProvider):
         base_url: str,
         model_name: str,
         temperature: float,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -292,6 +313,8 @@ class DashScopeAgentProvider(_OpenAICompatibleAgentProvider):
                 "DASHSCOPE_API_KEY is required when AGENT_PROVIDER=dashscope."
             ),
             provider_label="dashscope",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
 
@@ -303,6 +326,8 @@ class OpenAIAgentProvider(_OpenAICompatibleAgentProvider):
         api_key: SecretStr | str | None,
         model_name: str,
         temperature: float,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -311,6 +336,8 @@ class OpenAIAgentProvider(_OpenAICompatibleAgentProvider):
             temperature=temperature,
             missing_key_message="OPENAI_API_KEY must be configured when AGENT_PROVIDER=openai.",
             provider_label="openai",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
 
@@ -326,12 +353,16 @@ def get_agent_provider(settings: Settings) -> AgentProvider:
             base_url=settings.dashscope_base_url,
             model_name=settings.agent_model,
             temperature=settings.agent_temperature,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     if provider_name == "openai":
         return OpenAIAgentProvider(
             api_key=settings.openai_api_key,
             model_name=settings.agent_model,
             temperature=settings.agent_temperature,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     raise AgentProviderConfigurationError(
         f"Unsupported AGENT_PROVIDER value: {settings.agent_provider}",

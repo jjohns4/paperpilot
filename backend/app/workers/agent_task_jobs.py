@@ -1,4 +1,4 @@
-"""RQ jobs for background agent task execution."""
+"""RQ jobs for bounded agent task execution."""
 
 from uuid import UUID
 

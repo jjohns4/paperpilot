@@ -13,7 +13,7 @@ import type {
 } from "@/lib/types";
 
 type FocusedCitation = {
-  source: "qa" | "paper-map" | "agent";
+  source: "qa" | "paper-map";
   citation: Citation | PaperMapCitation;
 };
 
@@ -40,6 +40,7 @@ type PaperWorkspaceProps = {
   onUploadClick: () => void;
   onGenerateEmbeddings: () => void;
   onGeneratePaperMap: () => void;
+  onRegeneratePaperMap: () => void;
   onSelectCenterView: (view: CenterView) => void;
   onSelectCitation: (citation: Citation | PaperMapCitation) => void;
   onRetryLoadPaperPdf: () => void;
@@ -89,6 +90,7 @@ export function PaperWorkspace({
   onUploadClick,
   onGenerateEmbeddings,
   onGeneratePaperMap,
+  onRegeneratePaperMap,
   onSelectCenterView,
   onSelectCitation,
   onRetryLoadPaperPdf,
@@ -97,6 +99,12 @@ export function PaperWorkspace({
   const pageCount = paperPages.length;
   const chunkCount = paperChunks.length;
   const hasGeneratedPaperMap = paperMap?.status === "generated";
+  const recoverablePaperMapFailureReason =
+    paperMap?.status === "failed" &&
+    (paperMap.failure_reason_code === "citation_validation_failed" ||
+      paperMap.failure_reason_code === "retrieval_no_evidence")
+      ? paperMap.failure_reason_code
+      : null;
   const paperMapTabDisabled = getPaperMapTabDisabledReason(
     selectedPaper,
     hasGeneratedPaperMap,
@@ -138,7 +146,7 @@ export function PaperWorkspace({
         <button
           type="button"
           className="secondary-action compact"
-          onClick={onGeneratePaperMap}
+          onClick={onRegeneratePaperMap}
           disabled={isGeneratingPaperMap}
         >
           {isGeneratingPaperMap ? "重新生成中..." : "重新生成"}
@@ -165,6 +173,46 @@ export function PaperWorkspace({
               <h3>正在生成论文地图...</h3>
               <p className="paper-subtitle">完成后会在这里显示阅读路线。</p>
             </div>
+          </div>
+        </section>
+      );
+    }
+
+    if (paperMap?.status === "failed") {
+      return (
+        <section
+          className={
+            hasLegacyRecoverablePaperMapFailure
+              ? "surface-card reading-start-card"
+              : "surface-card reading-start-card answer-card-warning"
+          }
+        >
+          <div className="preview-card-header">
+            <div>
+              <h3>
+                {recoverablePaperMapFailureReason
+                  ? "这篇论文地图需要重新生成"
+                  : "论文地图生成失败"}
+              </h3>
+              <p className="paper-subtitle">
+                {recoverablePaperMapFailureReason === "citation_validation_failed"
+                  ? "该记录来自旧版引用校验失败结果。重新生成后会按当前更稳健的引用策略产出论文地图。"
+                  : recoverablePaperMapFailureReason === "retrieval_no_evidence"
+                    ? "当前没有足够可靠证据生成完整论文地图。可稍后重试，或在提问区直接查看原文。"
+                    : paperMap.error_message || paperMapErrorMessage || "当前生成未成功，请重试。"}
+              </p>
+            </div>
+          </div>
+
+          <div className="reading-primary-actions">
+            <button
+              type="button"
+              className="primary-action"
+              onClick={onGeneratePaperMap}
+              disabled={paperMapTabDisabled || isGeneratingPaperMap}
+            >
+              {isGeneratingPaperMap ? "重试生成中..." : "重试生成论文地图"}
+            </button>
           </div>
         </section>
       );
@@ -275,7 +323,7 @@ export function PaperWorkspace({
               pdfUrl={paperPdfUrl}
               isLoading={isLoadingPaperPdf}
               errorMessage={paperPdfErrorMessage}
-              activeCitation={activeCitation?.citation ?? null}
+              activeCitation={activeCitation}
               onRetryLoad={onRetryLoadPaperPdf}
             />
           )}

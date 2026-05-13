@@ -3,8 +3,10 @@
 import sys
 from types import ModuleType, SimpleNamespace
 
+import pytest
 from pydantic import SecretStr
 
+from app.core.outbound_proxy import OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE
 from app.providers.qa_provider import (
     DashScopeQAProvider,
     MockQAProvider,
@@ -146,12 +148,12 @@ def test_dashscope_qa_provider_uses_chat_completions_json_output(monkeypatch) ->
     )
 
     assert result.cited_citation_ids == ["[1]"]
-    assert captured_client_kwargs == [
-        {
-            "api_key": "test-key",
-            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        }
-    ]
+    assert captured_client_kwargs[0]["api_key"] == "test-key"
+    assert (
+        captured_client_kwargs[0]["base_url"]
+        == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
+    assert "http_client" in captured_client_kwargs[0]
     assert captured_calls
     assert captured_calls[0]["response_format"] == {"type": "json_object"}
     assert captured_calls[0]["model"] == "qwen-plus"
@@ -318,6 +320,47 @@ def test_dashscope_qa_provider_normalizes_string_citations(monkeypatch) -> None:
     )
 
     assert result.cited_citation_ids == ["[1]", "[2]"]
+
+
+def test_dashscope_qa_provider_maps_proxy_configuration_error(monkeypatch) -> None:
+    class FakeChatCompletions:
+        def create(self, **kwargs):
+            del kwargs
+            raise RuntimeError("Unknown scheme for proxy URL URL('socks://127.0.0.1:7897/')")
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.chat = SimpleNamespace(completions=FakeChatCompletions())
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeQAProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="qwen-plus",
+        temperature=0.0,
+    )
+
+    with pytest.raises(QAProviderConfigurationError) as exc_info:
+        provider.generate_answer(
+            "What method is used?",
+            [
+                QAEvidenceBlock(
+                    citation_id="[1]",
+                    chunk_id="chunk-1",
+                    chunk_index=0,
+                    page_start=1,
+                    page_end=1,
+                    section="Method",
+                    text="The method uses grounded retrieval.",
+                )
+            ],
+        )
+
+    assert str(exc_info.value) == OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE
 
 
 def test_dashscope_qa_provider_preserves_chinese_answer_text(monkeypatch) -> None:

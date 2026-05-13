@@ -1,8 +1,9 @@
 "use client";
 
-import { CitationList } from "@/components/CitationList";
+import type { KeyboardEvent } from "react";
+
 import { ErrorAlert } from "@/components/ErrorAlert";
-import { EvidenceDetails } from "@/components/EvidenceDetails";
+import { InlineCitationText } from "@/components/InlineCitationText";
 import { formatTimestamp } from "@/lib/format";
 import type { QAInteraction } from "@/lib/types";
 
@@ -24,44 +25,65 @@ type AskPanelProps = {
   onAddToNote: (interaction: QAInteraction) => void;
 };
 
-function getInteractionTitle(interaction: QAInteraction): string {
-  if (interaction.status === "failed") {
-    return "提问失败";
-  }
-  if (interaction.status === "unsupported") {
-    return interaction.error_code === "citation_validation_failed"
-      ? "引用校验失败"
-      : "证据不足";
-  }
-  return "回答";
-}
-
-function getInteractionBody(interaction: QAInteraction): string {
+function getAssistantMessage(interaction: QAInteraction): string {
   if (interaction.status === "failed") {
     return interaction.error_message || "本次提问未完成，请稍后重试。";
   }
+
   return interaction.answer;
 }
 
-function PendingQuestionCard({ question }: { question: string }) {
-  return (
-    <section className="surface-card answer-card answer-card-pending">
-      <div className="answer-card-header">
-        <div>
-          <h3>提问中</h3>
-        </div>
-        <span className="panel-note">正在查找依据并生成回答...</span>
-      </div>
+function getAssistantTone(interaction: QAInteraction): string {
+  if (interaction.status === "failed") {
+    return "assistant-message assistant-message-warning";
+  }
 
-      <div className="answer-query">
-        <span>问题</span>
-        <strong>{question}</strong>
-      </div>
-    </section>
+  if (interaction.status === "unsupported") {
+    return "assistant-message assistant-message-subtle";
+  }
+
+  return "assistant-message";
+}
+
+function formatCitationPageLabel(
+  citation: QAInteraction["citations"][number],
+): string {
+  if (citation.page_label?.trim()) {
+    return citation.page_label.trim();
+  }
+
+  if (typeof citation.page_start === "number" && citation.page_start > 0) {
+    if (
+      typeof citation.page_end === "number" &&
+      citation.page_end > citation.page_start
+    ) {
+      return `第 ${citation.page_start}-${citation.page_end} 页`;
+    }
+
+    return `第 ${citation.page_start} 页`;
+  }
+
+  return "来源页缺失";
+}
+
+function PendingQuestionMessage({ question }: { question: string }) {
+  return (
+    <div className="ask-turn">
+      <article className="ask-message ask-message-user">
+        <div className="ask-message-bubble">
+          <p className="ask-message-body">{question}</p>
+        </div>
+      </article>
+      <article className="ask-message ask-message-assistant">
+        <div className="ask-message-bubble assistant-message assistant-message-pending">
+          <p className="ask-message-body">正在查找依据并生成回答...</p>
+        </div>
+      </article>
+    </div>
   );
 }
 
-function AskHistoryCard({
+function AskHistoryTurn({
   interaction,
   onSelectCitation,
   onAddToNote,
@@ -70,66 +92,57 @@ function AskHistoryCard({
   onSelectCitation: (citation: QAInteraction["citations"][number]) => void;
   onAddToNote: (interaction: QAInteraction) => void;
 }) {
+  const assistantMessage = getAssistantMessage(interaction);
+  const canAddToNote = interaction.status === "answered" || interaction.status === "unsupported";
+  const hasCitations = interaction.citations.length > 0;
+
   return (
-    <section
-      className={
-        interaction.status === "answered"
-          ? "surface-card answer-card"
-          : "surface-card answer-card answer-card-warning"
-      }
-    >
-      <div className="answer-card-header">
-        <div>
-          <h3>{getInteractionTitle(interaction)}</h3>
+    <div className="ask-turn">
+      <article className="ask-message ask-message-user">
+        <div className="ask-message-meta">
+          <span>你</span>
+          <time>{formatTimestamp(interaction.created_at)}</time>
         </div>
-        <span className="panel-note">{formatTimestamp(interaction.created_at)}</span>
-      </div>
+        <div className="ask-message-bubble">
+          <p className="ask-message-body">{interaction.question}</p>
+        </div>
+      </article>
 
-      <div className="answer-query">
-        <span>问题</span>
-        <strong>{interaction.question}</strong>
-      </div>
-
-      <p className="answer-body">{getInteractionBody(interaction)}</p>
-
-      {interaction.status !== "failed" ? (
-        <>
-          <CitationList
-            title="引用来源"
+      <article className="ask-message ask-message-assistant">
+        <div className="ask-message-meta">
+          <span>PaperPilot</span>
+        </div>
+        <div className={`ask-message-bubble ${getAssistantTone(interaction)}`}>
+          <InlineCitationText
+            text={assistantMessage}
             citations={interaction.citations}
-            emptyMessage="当前回答暂无引用来源。"
             onCitationClick={onSelectCitation}
+            className="ask-message-body"
           />
-
-          <EvidenceDetails title="证据详情" subtitle="点击展开证据原文摘录">
-            {interaction.evidence.length > 0 ? (
-              <div className="preview-list evidence-list">
-                {interaction.evidence.map((evidence, index) => (
-                  <article
-                    key={`${interaction.id}-${evidence.citation_id ?? index}`}
-                    className="preview-entry"
-                  >
-                    <div className="preview-meta-line">
-                      <strong>
-                        {evidence.citation_id ? `来源 ${evidence.citation_id}` : "证据片段"}
-                      </strong>
-                      <span>{evidence.page_label}</span>
-                    </div>
-                    {evidence.section ? (
-                      <div className="source-label-row">
-                        <span className="chip muted">{evidence.section}</span>
-                      </div>
-                    ) : null}
-                    <p>{evidence.text}</p>
-                  </article>
+          {hasCitations ? (
+            <div className="ask-source-line">
+              <span className="ask-source-line-label">来源页：</span>
+              <div className="ask-source-line-items">
+                {interaction.citations.map((citation, index) => (
+                  <span key={`${interaction.id}-${citation.citation_id}`} className="ask-source-item">
+                    <button
+                      type="button"
+                      className="ask-source-link"
+                      onClick={() => onSelectCitation(citation)}
+                      title="查看原文"
+                      aria-label={`查看原文，${citation.citation_id} ${formatCitationPageLabel(citation)}`}
+                    >
+                      {citation.citation_id} {formatCitationPageLabel(citation)}
+                    </button>
+                    {index < interaction.citations.length - 1 ? <span>；</span> : null}
+                  </span>
                 ))}
               </div>
-            ) : (
-              <div className="preview-empty">当前回答暂无证据详情。</div>
-            )}
-          </EvidenceDetails>
-
-          <div className="add-to-note-row">
+            </div>
+          ) : null}
+        </div>
+        {canAddToNote ? (
+          <div className="ask-message-actions">
             <button
               type="button"
               className="secondary-action compact"
@@ -138,9 +151,9 @@ function AskHistoryCard({
               加入笔记
             </button>
           </div>
-        </>
-      ) : null}
-    </section>
+        ) : null}
+      </article>
+    </div>
   );
 }
 
@@ -162,6 +175,10 @@ export function AskPanel({
   onAddToNote,
 }: AskPanelProps) {
   const hasHistory = qaHistory.length > 0;
+  const composerHint =
+    askDisabledReason && askDisabledReason !== "请输入问题。"
+      ? askDisabledReason
+      : null;
 
   function handleClearHistoryRequest() {
     const confirmed = window.confirm("确定清空当前论文的问答记录吗？");
@@ -172,18 +189,33 @@ export function AskPanel({
     onClearHistory();
   }
 
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
+
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      if (!askDisabledReason && !isAsking) {
+        onSubmitQuestion();
+      }
+    }
+  }
+
   return (
-    <div className="assistant-tab-panel assistant-shell">
-      <header className="assistant-header">
+    <div className="assistant-tab-panel assistant-shell ask-panel-shell">
+      <header className="assistant-header ask-panel-header">
         <div className="assistant-header-copy">
-          <h3>向这篇论文提问</h3>
-          <p>{paperTitle}</p>
+          <h3>提问</h3>
+          <p title={paperTitle}>{paperTitle}</p>
         </div>
 
         <div className="assistant-header-actions">
           <span className="chip muted">{paperStatusLabel}</span>
           <details className="assistant-more-menu">
-            <summary className="secondary-action compact">更多</summary>
+            <summary className="secondary-action compact" aria-label="更多操作">
+              ···
+            </summary>
             <div className="assistant-more-menu-panel">
               <button
                 type="button"
@@ -200,15 +232,15 @@ export function AskPanel({
 
       <ErrorAlert message={qaErrorMessage} />
 
-      <div className="assistant-history-scroll">
+      <div className="assistant-history-scroll ask-history-scroll">
         {isLoadingQaHistory && !hasHistory && !pendingQaQuestion ? (
           <p className="quiet-result-note">正在加载这篇论文的问答记录...</p>
         ) : null}
 
         {hasHistory ? (
-          <div className="assistant-results-stack">
+          <div className="ask-message-list">
             {qaHistory.map((interaction) => (
-              <AskHistoryCard
+              <AskHistoryTurn
                 key={interaction.id}
                 interaction={interaction}
                 onSelectCitation={onSelectCitation}
@@ -218,39 +250,37 @@ export function AskPanel({
           </div>
         ) : null}
 
-        {pendingQaQuestion ? <PendingQuestionCard question={pendingQaQuestion} /> : null}
+        {pendingQaQuestion ? <PendingQuestionMessage question={pendingQaQuestion} /> : null}
 
         {!hasHistory && !pendingQaQuestion && !isLoadingQaHistory ? (
-          <p className="quiet-result-note">提交问题后，这里会保留当前论文的问答记录与引用来源。</p>
+          <p className="quiet-result-note ask-empty-state">
+            向当前论文提问，回答会保留在这里。
+          </p>
         ) : null}
       </div>
 
-      <section className="surface-card ask-composer-card">
-        <label className="field">
-          <span>问题</span>
+      <section className="ask-composer-shell">
+        <label className="field ask-composer-field">
           <textarea
             value={qaQuestion}
             onChange={(event) => onQuestionChange(event.target.value)}
-            placeholder={"例如：这篇论文主要解决什么问题？\n例如：方法流程是什么？"}
-            rows={4}
+            onKeyDown={handleComposerKeyDown}
+            placeholder="例如：这篇论文主要解决什么问题？"
+            rows={2}
           />
         </label>
 
-        <div className="assistant-composer-actions">
+        <div className="assistant-composer-actions ask-composer-actions">
+          {composerHint ? <p className="form-hint secondary-note">{composerHint}</p> : <span />}
           <button
             type="button"
             className="primary-action"
             onClick={onSubmitQuestion}
             disabled={Boolean(askDisabledReason) || isAsking}
           >
-            {isAsking ? "提问中..." : "提问"}
+            {isAsking ? "提问中..." : "发送"}
           </button>
-          <p className="panel-note">仅基于当前论文内容回答。</p>
         </div>
-
-        {askDisabledReason ? (
-          <p className="form-hint secondary-note">{askDisabledReason}</p>
-        ) : null}
       </section>
     </div>
   );

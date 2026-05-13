@@ -6,8 +6,16 @@ from dataclasses import dataclass
 from typing import Final
 
 from app.parsers.pdf_parser import ParsedPage
+from app.rag.paper_structure import (
+    ABSTRACT_SECTION,
+    FRONT_MATTER_SECTION,
+    REFERENCES_SECTION,
+    canonicalize_section_label,
+    infer_semantic_section,
+    normalized_heading_token,
+)
 
-PARSER_VERSION: Final[str] = "pymupdf-text-v1"
+PARSER_VERSION: Final[str] = "pymupdf-text-v2"
 TARGET_CHARS: Final[int] = 2400
 OVERLAP_CHARS: Final[int] = 300
 MAX_BLOCK_CHARS: Final[int] = 2800
@@ -27,8 +35,25 @@ _SECTION_ALIASES: Final[dict[str, str]] = {
     "discussion": "Discussion",
     "conclusion": "Conclusion",
     "conclusions": "Conclusion",
+    "future work": "Limitations",
+    "limitations": "Limitations",
+    "evaluation": "Experiments",
+    "ablation": "Experiments",
+    "implementation details": "Method",
+    "acknowledgments": "Acknowledgments",
+    "acknowledgements": "Acknowledgments",
     "references": "References",
 }
+_PAGE_NUMBER_LINE_PATTERN = re.compile(r"^\d{1,6}$")
+_JOURNAL_HEADER_PATTERN = re.compile(
+    r"^(?:ieee|acm).*(?:vol\.|transactions|letters|journal|conference)",
+    re.IGNORECASE,
+)
+_RUNNING_HEADER_PATTERN = re.compile(r"^[A-Z][A-Z\s.,&-]+et al\.:", re.IGNORECASE)
+_ABSTRACT_SPLIT_PATTERN = re.compile(r"(?i)\babstract\s*[—:-]")
+_INLINE_HEADING_PATTERN = re.compile(
+    r"(?im)^(?:[ivxlcdm]+|\d+)(?:\.\d+)*[\.\s]+([a-z][^\n]{1,80})$"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,20 +79,22 @@ class _Block:
 
 
 def _normalize_heading(text: str) -> str:
-    normalized = text.strip().lower().rstrip(":")
-    normalized = re.sub(r"^\d+(?:\.\d+)*\s+", "", normalized)
-    normalized = re.sub(r"\s+", " ", normalized)
-    return normalized
+    return normalized_heading_token(text)
 
 
 def detect_section_heading(text: str) -> str | None:
     """Detect common academic paper section headings."""
 
     candidate_lines = [line.strip() for line in text.splitlines() if line.strip()]
-    for line in candidate_lines[:3]:
+    for line in candidate_lines[:6]:
         normalized = _normalize_heading(line)
         if normalized in _SECTION_ALIASES:
             return _SECTION_ALIASES[normalized]
+        match = _INLINE_HEADING_PATTERN.match(line)
+        if match:
+            normalized_match = _normalize_heading(match.group(1))
+            if normalized_match in _SECTION_ALIASES:
+                return _SECTION_ALIASES[normalized_match]
     return None
 
 
@@ -80,12 +107,49 @@ def _is_heading_only_block(text: str, heading: str | None) -> bool:
     return _normalize_heading(lines[0]) in _SECTION_ALIASES
 
 
+def _normalize_source_text(text: str) -> str:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    normalized = re.sub(r"(\w)-\n(?=\w)", r"\1", normalized)
+    return normalized
+
+
+def _clean_block_text(text: str) -> str:
+    cleaned_lines: list[str] = []
+    for raw_line in text.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line:
+            continue
+        if _PAGE_NUMBER_LINE_PATTERN.fullmatch(line):
+            continue
+        if _JOURNAL_HEADER_PATTERN.match(line):
+            continue
+        if _RUNNING_HEADER_PATTERN.match(line):
+            continue
+        cleaned_lines.append(line)
+    return "\n".join(cleaned_lines).strip()
+
+
+def _split_abstract_block(text: str) -> list[tuple[str, str | None]]:
+    match = _ABSTRACT_SPLIT_PATTERN.search(text)
+    if match is None or match.start() == 0:
+        return [(text, None)]
+
+    prefix = text[: match.start()].strip()
+    abstract = text[match.start() :].strip()
+    parts: list[tuple[str, str | None]] = []
+    if prefix:
+        parts.append((prefix, FRONT_MATTER_SECTION))
+    if abstract:
+        parts.append((abstract, ABSTRACT_SECTION))
+    return parts or [(text, None)]
+
+
 def _iter_blocks(pages: list[ParsedPage]) -> list[_Block]:
     blocks: list[_Block] = []
     current_section: str | None = None
 
     for page in pages:
-        page_text = page.text.replace("\r\n", "\n").strip()
+        page_text = _normalize_source_text(page.text).strip()
         if not page_text:
             continue
 
@@ -94,18 +158,32 @@ def _iter_blocks(pages: list[ParsedPage]) -> list[_Block]:
             raw_blocks = [page_text]
 
         for raw_block in raw_blocks:
-            heading = detect_section_heading(raw_block)
-            if heading is not None:
-                current_section = heading
-            if _is_heading_only_block(raw_block, heading):
+            cleaned_block = _clean_block_text(raw_block)
+            if not cleaned_block:
                 continue
-            blocks.append(
-                _Block(
-                    page_number=page.page_number,
-                    text=raw_block,
-                    section=current_section,
+            split_blocks = _split_abstract_block(cleaned_block)
+            for split_block, forced_section in split_blocks:
+                heading = canonicalize_section_label(forced_section) or detect_section_heading(
+                    split_block
                 )
-            )
+                if heading is not None:
+                    current_section = heading
+                semantic_section = infer_semantic_section(
+                    split_block,
+                    section=heading or current_section,
+                    page_number=page.page_number,
+                )
+                if semantic_section is not None:
+                    current_section = semantic_section
+                if _is_heading_only_block(split_block, semantic_section):
+                    continue
+                blocks.append(
+                    _Block(
+                        page_number=page.page_number,
+                        text=split_block,
+                        section=semantic_section or current_section,
+                    )
+                )
 
     return blocks
 

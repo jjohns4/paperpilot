@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from app.providers.paper_map_provider import PaperMapEvidenceBlock
 
 
-PAPER_MAP_INSUFFICIENT_TEXT = "论文中未找到足够证据支持这一部分。"
+PAPER_MAP_INSUFFICIENT_TEXT = "这一部分暂未找到足够可靠证据。"
 PAPER_MAP_SECTION_KEYS = [
     "one_sentence_summary",
     "research_problem",
@@ -111,7 +111,7 @@ def get_paper_map_section_specs() -> tuple[PaperMapSectionSpec, ...]:
             section_key="limitations",
             response_key="limitations",
             section_title="局限性与不确定点",
-            question="论文明确写了哪些局限，或者哪些地方证据不足？",
+            question="论文明确写了哪些局限、讨论或 future work？如果论文没有直接讨论，请明确写“论文未直接讨论这一部分”。",
             query_templates=(
                 "limitations failure cases future work discussion",
                 "limitations and future work discussion",
@@ -164,7 +164,9 @@ def build_paper_map_messages(
         "只能使用给定证据，不能使用外部知识，不能编造事实、页码、章节或引用。"
         "每个 section 只能使用该 section 下提供的证据编号，不能混用其他 section 的 citation id。"
         "输出要面向论文阅读者，简洁、清楚、自然、可复查。"
-        f"如果某一部分证据不足，summary 或 item 必须明确写出：{PAPER_MAP_INSUFFICIENT_TEXT}"
+        "每个 section 都必须返回结构化 JSON，且只使用 citation_ids 字段表达引用。"
+        "不要依赖正文里的 [1] [2] 作为主要引用格式。"
+        f"如果某一部分证据不足，content 或 key_points 必须明确写出：{PAPER_MAP_INSUFFICIENT_TEXT}"
     )
 
     spec_by_key = section_specs_by_key()
@@ -186,7 +188,7 @@ def build_paper_map_messages(
                 [
                     f"[{bundle.section_key}] {bundle.section_title}",
                     f"输出字段：{response_key}",
-                    f"阅读任务：{bundle.question}",
+                    f"阅读目标：{bundle.question}",
                     f"检索意图：{query_family}",
                     "可用证据：",
                     evidence_text,
@@ -205,19 +207,20 @@ def build_paper_map_messages(
         f"论文 ID：\n{paper_id}\n\n"
         "请按下面的 section 结构生成论文地图，每个 section 只能引用它自己的证据：\n"
         f"{section_map_lines}\n\n"
-        "每个 section 都必须单独回答自己的阅读任务，不要把不同 section 的证据混在一起。\n"
-        "如果某个 section 的证据不足，必须在 summary 或 item 中直接写："
+        "每个 section 都必须单独回答自己的问题，不要把不同 section 的证据混在一起。\n"
+        "如果某个 section 的证据不足，必须在 content 或 key_points 中直接写："
         f"{PAPER_MAP_INSUFFICIENT_TEXT}\n"
         "不要复述大段英文原文，不要输出 provider、chunk、score、retrieval 等技术字段。\n\n"
         "分区证据：\n"
         f"{chr(10).join(section_blocks)}\n\n"
         "请返回 JSON 对象，包含以下 keys：\n"
         "one_sentence_summary, research_problem, contributions, method_pipeline, experiments, limitations, suggested_reading_path, key_terms.\n"
-        "每个 section object 都必须包含：title, summary, items, citation_ids。\n"
-        "每个 item 都必须包含：text, citation_ids。\n"
+        "每个 section object 都必须包含：key, title, content, citation_ids, key_points。\n"
+        "其中 key 必须等于当前 section key；content 是该 section 的主摘要；key_points 是列表。\n"
+        "每个 key_point 都必须包含：text, citation_ids。\n"
         "key_terms 必须是 {text, citation_ids} 列表。\n"
         "请把输出写成中文阅读指引：一句话总结、研究问题、核心贡献、方法流程、实验与结论、局限性、阅读建议、关键术语。\n"
-        "每个重要判断都要尽量带上属于本 section 的 citation id。\n"
+        "每个重要判断都要尽量把 citation id 放进 citation_ids 字段，而不是只写在正文里。\n"
         f"如果某一部分缺少证据，必须使用这句中文：{PAPER_MAP_INSUFFICIENT_TEXT}"
     )
 

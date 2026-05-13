@@ -6,6 +6,8 @@ from pathlib import Path
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.outbound_proxy import normalize_outbound_proxy
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 ENV_FILE = PROJECT_ROOT / ".env"
 
@@ -36,6 +38,8 @@ class Settings(BaseSettings):
     dashscope_api_key: SecretStr | None = None
     dashscope_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     openai_api_key: SecretStr | None = None
+    paperpilot_outbound_proxy: str | None = None
+    paperpilot_trust_env_proxy: bool = False
     embedding_provider: str = "mock"
     embedding_model: str = "text-embedding-v4"
     embedding_dimension: int = 1536
@@ -75,6 +79,13 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @field_validator("paperpilot_outbound_proxy", mode="before")
+    @classmethod
+    def validate_paperpilot_outbound_proxy(cls, value: object) -> str | None:
+        """Allow only explicit http/https outbound proxy URLs."""
+
+        return normalize_outbound_proxy(value)
 
     @field_validator("embedding_dimension")
     @classmethod

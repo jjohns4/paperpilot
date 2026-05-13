@@ -66,17 +66,17 @@ export type PaperChunksResponse = {
 
 export type Citation = {
   citation_id: string;
-  page_start: number;
-  page_end: number;
+  page_start: number | null;
+  page_end: number | null;
   page_label?: string | null;
   section: string | null;
-  quote_preview: string;
+  quote_preview: string | null;
 };
 
 export type QAEvidence = {
   citation_id?: string | null;
-  page_start: number;
-  page_end: number;
+  page_start: number | null;
+  page_end: number | null;
   page_label?: string | null;
   section: string | null;
   text: string;
@@ -149,11 +149,11 @@ export type PaperMapCitation = {
   citation_id: string;
   chunk_id: string;
   chunk_index: number;
-  page_start: number;
-  page_end: number;
+  page_start: number | null;
+  page_end: number | null;
   page_label?: string | null;
   section: string | null;
-  quote_preview: string;
+  quote_preview: string | null;
 };
 
 export type PaperMapSectionItem = {
@@ -194,6 +194,8 @@ export type PaperNote = {
 export type PaperMapResponse = {
   paper_id: string;
   status: "generated" | "failed";
+  provider?: string | null;
+  model?: string | null;
   one_sentence_summary: PaperMapSection;
   research_problem: PaperMapSection;
   contributions: PaperMapSection;
@@ -204,6 +206,8 @@ export type PaperMapResponse = {
   key_terms: PaperMapSectionItem[];
   citations: PaperMapCitation[];
   retrieval_trace: PaperMapRetrievalTraceItem[];
+  failure_reason_code?: string | null;
+  error_message?: string | null;
   generated_at: string | null;
 };
 

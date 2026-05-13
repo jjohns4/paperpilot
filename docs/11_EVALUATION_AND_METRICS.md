@@ -15,13 +15,13 @@ Planned later-stage metrics:
 - `grounded answer rate`
 - `unsupported fallback accuracy`
 
-Stage 3B-Eval-lite:
+Real evaluation:
 
-- Retrieval eval uses human-written questions plus gold pages and optional gold chunk indices.
-- Intended retrieval metrics are `gold page hit rate@K`, optional `chunk recall@K`, and `hybrid` vs `vector` / `lexical` comparison.
-- Current `chunk_recall_at_k` is question-level: a labeled question counts as a hit if any returned `chunk_index` matches one of its `gold_chunk_indices`.
-- It is not a full multi-label recall over every relevant chunk in the paper.
-- This is not an LLM answer-accuracy evaluation.
-- Real metrics must be generated from actual papers and question sets, not fabricated.
+- Use human-authored questions with explicit gold pages and gold answer points.
+- Retrieval metrics are computed from real papers and real outputs.
+- QA correctness is not auto-claimed; it requires manual review unless the task is only checking citation/page hit behavior.
+- See `docs/14_REAL_EVALUATION_PLAN.md` and `eval/README.md` for the current workflow.
 
 These metrics are intentionally limited. The goal is to track a few real signals, not build a benchmark platform.
+
+For the first real evaluation workflow, see `docs/14_REAL_EVALUATION_PLAN.md` and `eval/README.md`.

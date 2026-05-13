@@ -237,6 +237,46 @@ def test_hybrid_fusion_is_deterministic() -> None:
     assert provider.calls == [["method"], ["method"]]
 
 
+def test_retrieval_service_downweights_low_value_front_matter_chunks() -> None:
+    front_matter = SimpleNamespace(
+        chunk_id=uuid4(),
+        paper_id=uuid4(),
+        chunk_index=0,
+        page_start=1,
+        page_end=1,
+        section="Front Matter",
+        text="Corresponding author. This work was supported by Grant 123456.",
+        char_count=62,
+        vector_score=None,
+        lexical_score=0.95,
+    )
+    introduction = SimpleNamespace(
+        chunk_id=uuid4(),
+        paper_id=front_matter.paper_id,
+        chunk_index=1,
+        page_start=2,
+        page_end=2,
+        section="Introduction",
+        text="The problem remains challenging because targets are small and dim.",
+        char_count=68,
+        vector_score=None,
+        lexical_score=0.8,
+    )
+    service = _build_service(
+        lexical_results=[front_matter, introduction],
+    )
+
+    response = service.search(
+        service.paper_repository.paper.id,
+        RetrievalRequest(query="what problem does this paper solve", mode="lexical", top_k=2),
+    )
+
+    assert response.chunks[0].section == "Introduction"
+    assert response.chunks[0].lexical_score == 0.8
+    assert response.chunks[1].section == "Front Matter"
+    assert response.chunks[1].final_score < response.chunks[0].final_score
+
+
 def test_query_embedding_dimension_mismatch_fails_clearly() -> None:
     service = _build_service(
         provider=_FixedProvider([0.1, 0.2, 0.3]),

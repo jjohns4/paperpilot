@@ -56,6 +56,46 @@ function citationById(
   return paperMap.citations.find((citation) => citation.citation_id === citationId) ?? null;
 }
 
+function getPaperMapCitationQualityWarning(paperMap: PaperMapResponse): string | null {
+  const referencedCitationIds = new Set<string>();
+  const sections = [
+    paperMap.one_sentence_summary,
+    paperMap.research_problem,
+    paperMap.contributions,
+    paperMap.method_pipeline,
+    paperMap.experiments,
+    paperMap.limitations,
+    paperMap.suggested_reading_path,
+  ];
+
+  for (const section of sections) {
+    for (const citationId of section.citation_ids) {
+      referencedCitationIds.add(citationId);
+    }
+    for (const item of section.items) {
+      for (const citationId of item.citation_ids) {
+        referencedCitationIds.add(citationId);
+      }
+    }
+  }
+
+  const hasMissingCitationRecord = [...referencedCitationIds].some(
+    (citationId) => !paperMap.citations.some((citation) => citation.citation_id === citationId),
+  );
+  const hasIncompleteLocator = paperMap.citations.some(
+    (citation) =>
+      !citation.quote_preview?.trim() ||
+      typeof citation.page_start !== "number" ||
+      citation.page_start <= 0,
+  );
+
+  if (hasMissingCitationRecord || hasIncompleteLocator) {
+    return "该论文地图由旧版本生成，来源页定位可能不完整。可重新生成以获得更好的来源页定位。";
+  }
+
+  return null;
+}
+
 function CitationChip({
   citationId,
   paperMap,
@@ -162,6 +202,8 @@ export function PaperReadingGuide({
   onSelectCitation,
   onAddSectionToNote,
 }: PaperReadingGuideProps) {
+  const citationQualityWarning = getPaperMapCitationQualityWarning(paperMap);
+
   return (
     <section className="surface-card reading-guide-card">
       <div className="reading-guide-header">
@@ -173,6 +215,12 @@ export function PaperReadingGuide({
           </p>
         </div>
       </div>
+
+      {citationQualityWarning ? (
+        <div className="paper-map-compat-note">
+          <p>{citationQualityWarning}</p>
+        </div>
+      ) : null}
 
       <GuideSection
         section={paperMap.one_sentence_summary}

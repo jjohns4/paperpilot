@@ -34,6 +34,11 @@ export function PaperList({
   onSelectPaper,
   onDeletePaper,
 }: PaperListProps) {
+  function handleDeleteRequest(paperId: string, button: HTMLButtonElement) {
+    button.closest("details")?.removeAttribute("open");
+    onDeletePaper(paperId);
+  }
+
   return (
     <div className="library-list" role="list">
       {papers.map((paper) => (
@@ -46,24 +51,34 @@ export function PaperList({
         >
           <div className="library-card-header">
             <PaperStatusBadge status={paper.status} compact />
-            <button
-              type="button"
-              className="library-delete-action"
-              onClick={(event) => {
-                event.stopPropagation();
-                onDeletePaper(paper.id);
-              }}
-              disabled={deletingPaperId === paper.id}
-            >
-              {deletingPaperId === paper.id ? "删除中..." : "删除"}
-            </button>
+            <details className="assistant-more-menu library-card-menu">
+              <summary
+                className="library-card-menu-trigger"
+                aria-label={`${getPaperDisplayTitle(paper)} 更多操作`}
+              >
+                ···
+              </summary>
+              <div className="assistant-more-menu-panel library-card-menu-panel">
+                <button
+                  type="button"
+                  className="secondary-action compact full-width destructive-action"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    handleDeleteRequest(paper.id, event.currentTarget);
+                  }}
+                  disabled={deletingPaperId === paper.id}
+                >
+                  {deletingPaperId === paper.id ? "删除中..." : "删除论文"}
+                </button>
+              </div>
+            </details>
           </div>
           <button
             type="button"
             className="library-select-button"
             onClick={() => onSelectPaper(paper.id)}
           >
-            <strong>{getPaperDisplayTitle(paper)}</strong>
+            <strong className="library-paper-title">{getPaperDisplayTitle(paper)}</strong>
             <p className="library-filename">{paper.original_filename}</p>
             <div className="library-meta">
               <span>{formatFileSize(paper.file_size_bytes)}</span>

@@ -17,7 +17,11 @@ from app.providers.paper_map_provider import (
 from app.rag.paper_map_prompting import PAPER_MAP_INSUFFICIENT_TEXT
 from app.rag.paper_map_prompting import get_paper_map_section_specs
 from app.schemas.paper import RetrievalResponse, RetrievedChunk
-from app.services.paper_map_service import PaperMapService, PaperMapServiceError
+from app.services.paper_map_service import (
+    LIMITATIONS_NO_DIRECT_EVIDENCE_TEXT,
+    PaperMapService,
+    PaperMapServiceError,
+)
 
 SECTION_SPECS = {spec.section_key: spec for spec in get_paper_map_section_specs()}
 
@@ -491,7 +495,7 @@ def test_paper_map_service_filters_citations_to_selected_retrieved_chunks() -> N
     assert [citation.citation_id for citation in response.citations] == ["[1]"]
 
 
-def test_paper_map_service_removes_invalid_inline_citation_markers_conservatively() -> None:
+def test_paper_map_service_repairs_invalid_inline_citation_markers_without_failing_section() -> None:
     paper = _make_paper()
     chunk = _retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence", rank=1)
     provider = _FixedPaperMapProvider(
@@ -524,10 +528,271 @@ def test_paper_map_service_removes_invalid_inline_citation_markers_conservativel
 
     response = service.generate(paper.id)
 
-    assert response.status == "failed"
-    assert response.failure_reason_code == "citation_validation_failed"
-    assert response.one_sentence_summary.summary == PAPER_MAP_INSUFFICIENT_TEXT
+    assert response.status == "generated"
+    assert response.one_sentence_summary.summary == "基于证据的论文概述 [1]，以及伪造支持 。"
+    assert response.research_problem.summary == PAPER_MAP_INSUFFICIENT_TEXT
     assert "[999]" not in response.model_dump_json()
+
+
+def test_paper_map_service_does_not_fail_whole_map_when_one_section_has_section_namespace_mismatch(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    paper = _make_paper()
+    repo = _FakePaperMapRepository()
+    overview_chunk = _retrieved_chunk(paper_id=paper.id, chunk_index=0, text="overview evidence", rank=1)
+    problem_chunk = _retrieved_chunk(paper_id=paper.id, chunk_index=1, text="problem evidence", rank=1)
+    provider = _FixedPaperMapProvider(
+        PaperMapProviderResult(
+            one_sentence_summary=_provider_section(
+                "一句话总结",
+                "可信总结 [1]。",
+                ["citation_1"],
+            ),
+            research_problem=_provider_section(
+                "研究问题",
+                "研究问题看似有依据 [1]。",
+                ["citation_1"],
+            ),
+            contributions=_provider_section("核心贡献", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            method_pipeline=_provider_section("方法流程", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            experiments=_provider_section("实验与结论", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            limitations=_provider_section("局限性与不确定点", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            suggested_reading_path=_provider_section("阅读建议", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            key_terms=[],
+        )
+    )
+    service = _build_service(
+        paper=paper,
+        provider=provider,
+        paper_map_repository=repo,
+        responses_by_query={
+            _section_query("one_sentence_summary"): _retrieval_response(
+                paper.id,
+                _section_query("one_sentence_summary"),
+                [overview_chunk],
+            ),
+            _section_query("research_problem"): _retrieval_response(
+                paper.id,
+                _section_query("research_problem"),
+                [problem_chunk],
+            ),
+        },
+    )
+
+    with caplog.at_level("WARNING"):
+        response = service.generate(paper.id)
+
+    assert response.status == "generated"
+    assert repo.failed_calls == []
+    assert response.one_sentence_summary.citation_ids == ["[1]"]
+    assert response.one_sentence_summary.summary != PAPER_MAP_INSUFFICIENT_TEXT
+    assert response.research_problem.summary == PAPER_MAP_INSUFFICIENT_TEXT
+    assert response.research_problem.citation_ids == []
+    assert "paper_id=" in caplog.text
+    assert "section_key=research_problem" in caplog.text
+    assert "allowed_citation_ids=['[2]']" in caplog.text
+    assert "provider_returned_citation_ids=['citation_1']" in caplog.text
+    assert "failed_citation_ids=['[1]']" in caplog.text
+    assert "failure_reason=citations_outside_section_namespace" in caplog.text
+
+
+def test_paper_map_service_repairs_common_provider_citation_formats() -> None:
+    paper = _make_paper()
+    chunk = _retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence", rank=1)
+    provider = _FixedPaperMapProvider(
+        PaperMapProviderResult(
+            one_sentence_summary=_provider_section(
+                "一句话总结",
+                "总结内容。",
+                ["citation_1", "来源1", "1"],
+                items=[("要点", ["citation_1"])],
+            ),
+            research_problem=_provider_section("研究问题", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            contributions=_provider_section("核心贡献", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            method_pipeline=_provider_section("方法流程", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            experiments=_provider_section("实验与结论", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            limitations=_provider_section("局限性与不确定点", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            suggested_reading_path=_provider_section("阅读建议", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            key_terms=[PaperMapProviderSectionItem(text="retrieval", citation_ids=["来源1"])],
+        )
+    )
+    service = _build_service(
+        paper=paper,
+        provider=provider,
+        responses_by_query={
+            _section_query("one_sentence_summary"): _retrieval_response(
+                paper.id,
+                _section_query("one_sentence_summary"),
+                [chunk],
+            )
+        },
+    )
+
+    response = service.generate(paper.id)
+
+    assert response.status == "generated"
+    assert response.one_sentence_summary.citation_ids == ["[1]"]
+    assert response.one_sentence_summary.items[0].citation_ids == ["[1]"]
+    assert response.key_terms[0].citation_ids == ["[1]"]
+
+
+def test_paper_map_service_uses_section_aware_evidence_selection_and_direct_limitations_only() -> None:
+    paper = _make_paper()
+    provider = _FixedPaperMapProvider(
+        PaperMapProviderResult(
+            one_sentence_summary=_provider_section("一句话总结", "摘要总结。", ["[1]"]),
+            research_problem=_provider_section("研究问题", "问题定义。", ["[2]"]),
+            contributions=_provider_section("核心贡献", "核心贡献。", ["[1]"]),
+            method_pipeline=_provider_section("方法流程", "方法流程。", ["[3]"]),
+            experiments=_provider_section("实验与结论", "实验结果。", ["[4]"]),
+            limitations=_provider_section("局限性与不确定点", PAPER_MAP_INSUFFICIENT_TEXT, []),
+            suggested_reading_path=_provider_section("阅读建议", "先读摘要。", ["[1]"]),
+            key_terms=[PaperMapProviderSectionItem(text="framework", citation_ids=["[3]"])],
+        )
+    )
+    front_matter_chunk = _retrieved_chunk(
+        paper_id=paper.id,
+        chunk_index=0,
+        section="Front Matter",
+        text="Corresponding author. This work was supported by Grant 123456.",
+        rank=1,
+    )
+    abstract_chunk = _retrieved_chunk(
+        paper_id=paper.id,
+        chunk_index=1,
+        section="Abstract",
+        text="Abstract—We propose a dynamic and static fusion framework for moving object detection.",
+        rank=2,
+    )
+    introduction_chunk = _retrieved_chunk(
+        paper_id=paper.id,
+        chunk_index=2,
+        section="Introduction",
+        text="Moving object detection remains challenging because targets are small and dim.",
+        rank=2,
+    )
+    method_chunk = _retrieved_chunk(
+        paper_id=paper.id,
+        chunk_index=3,
+        section="Method",
+        text="Our framework contains a static stream, a dynamic stream, and a fusion module.",
+        rank=2,
+    )
+    experiment_chunk = _retrieved_chunk(
+        paper_id=paper.id,
+        chunk_index=4,
+        section="Experiments",
+        text="Experimental results report precision, recall, F1, and ablation gains over baselines.",
+        rank=2,
+    )
+    service = _build_service(
+        paper=paper,
+        provider=provider,
+        responses_by_query={
+            _section_query("one_sentence_summary"): _retrieval_response(
+                paper.id,
+                _section_query("one_sentence_summary"),
+                [front_matter_chunk, abstract_chunk],
+            ),
+            _section_query("research_problem"): _retrieval_response(
+                paper.id,
+                _section_query("research_problem"),
+                [front_matter_chunk, introduction_chunk],
+            ),
+            _section_query("core_contributions"): _retrieval_response(
+                paper.id,
+                _section_query("core_contributions"),
+                [front_matter_chunk, abstract_chunk],
+            ),
+            _section_query("method_pipeline"): _retrieval_response(
+                paper.id,
+                _section_query("method_pipeline"),
+                [front_matter_chunk, method_chunk],
+            ),
+            _section_query("experiments_and_findings"): _retrieval_response(
+                paper.id,
+                _section_query("experiments_and_findings"),
+                [method_chunk, experiment_chunk],
+            ),
+            _section_query("limitations"): _retrieval_response(
+                paper.id,
+                _section_query("limitations"),
+                [introduction_chunk],
+            ),
+            _section_query("reading_suggestions"): _retrieval_response(
+                paper.id,
+                _section_query("reading_suggestions"),
+                [abstract_chunk, method_chunk, experiment_chunk],
+            ),
+        },
+    )
+
+    response = service.generate(paper.id)
+
+    assert response.status == "generated"
+    provider_call = provider.calls[0]
+    bundles = {bundle.section_key: bundle for bundle in provider_call["section_bundles"]}
+    assert "Grant" not in bundles["research_problem"].evidence_blocks[0].text
+    assert "Abstract" in bundles["one_sentence_summary"].evidence_blocks[0].text
+    assert "challenging" in bundles["research_problem"].evidence_blocks[0].text
+    assert "fusion module" in bundles["method_pipeline"].evidence_blocks[0].text
+    assert "ablation gains" in bundles["experiments_and_findings"].evidence_blocks[0].text
+    assert bundles["limitations"].evidence_blocks == []
+    assert response.limitations.summary == LIMITATIONS_NO_DIRECT_EVIDENCE_TEXT
+    assert response.limitations.citation_ids == []
+    assert {citation.citation_id for citation in response.citations} == {"[1]", "[2]", "[3]", "[4]"}
+    assert "embedding" not in response.model_dump_json()
+
+    research_problem_trace = next(
+        item
+        for item in response.retrieval_trace
+        if item.task_name == "research_problem" and item.chunk_index == front_matter_chunk.chunk_index
+    )
+    assert research_problem_trace.selected_for_map is False
+    assert research_problem_trace.rejection_reason == "rejected_low_value_section"
+
+    selected_experiment_trace = next(
+        item
+        for item in response.retrieval_trace
+        if item.task_name == "experiments_and_findings"
+        and item.chunk_index == experiment_chunk.chunk_index
+    )
+    assert selected_experiment_trace.selected_for_map is True
+    assert selected_experiment_trace.selection_reason is not None
+    assert "preferred_section:Experiments" in selected_experiment_trace.selection_reason
+
+
+def test_paper_map_service_overwrites_old_failed_map_when_regenerated_successfully() -> None:
+    paper = _make_paper()
+    repo = _FakePaperMapRepository()
+    repo.record = SimpleNamespace(
+        status="failed",
+        map_json={"failure_reason_code": "citation_validation_failed"},
+        retrieval_trace_json=[],
+        provider="mock",
+        model="mock-paper-map",
+        error_message="论文地图输出未通过证据校验。",
+        generated_at=datetime.now(timezone.utc),
+    )
+    chunk = _retrieved_chunk(paper_id=paper.id, chunk_index=0, text="retrieved evidence", rank=1)
+    service = _build_service(
+        paper=paper,
+        paper_map_repository=repo,
+        responses_by_query={
+            _section_query("one_sentence_summary"): _retrieval_response(
+                paper.id,
+                _section_query("one_sentence_summary"),
+                [chunk],
+            )
+        },
+    )
+
+    response = service.generate(paper.id)
+
+    assert response.status == "generated"
+    assert repo.generated_calls
+    assert repo.record.status == "generated"
+    assert repo.record.error_message is None
 
 
 def test_paper_map_service_does_not_expose_raw_embeddings() -> None:

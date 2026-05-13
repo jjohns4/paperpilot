@@ -14,6 +14,7 @@ from app.providers.embedding_provider import (
     EmbeddingProviderError,
     get_embedding_provider,
 )
+from app.rag.paper_structure import is_low_value_evidence
 from app.repositories.paper_repository import PaperRepository
 from app.repositories.retrieval_repository import RetrievalCandidate, RetrievalRepository
 from app.schemas.paper import RetrievalRequest, RetrievalResponse, RetrievedChunk
@@ -47,6 +48,8 @@ class _MergedCandidate:
 
 class RetrievalService:
     """Service for lexical, vector, and hybrid retrieval over paper chunks."""
+
+    _LOW_VALUE_SCORE_MULTIPLIER = 0.1
 
     def __init__(
         self,
@@ -123,6 +126,20 @@ class RetrievalService:
 
         return vector
 
+    @classmethod
+    def _quality_adjusted_score(
+        cls,
+        *,
+        base_score: float,
+        section: str | None,
+        text: str,
+    ) -> float:
+        """Downweight front matter / references without fabricating new evidence."""
+
+        if is_low_value_evidence(section, text):
+            return base_score * cls._LOW_VALUE_SCORE_MULTIPLIER
+        return base_score
+
     def _fuse_candidates(
         self,
         vector_candidates: list[RetrievalCandidate],
@@ -178,10 +195,15 @@ class RetrievalService:
             lexical_component = (
                 (candidate.lexical_score or 0.0) / lexical_max if lexical_max > 0 else 0.0
             )
-            candidate.final_score = (
+            raw_score = (
                 (self.settings.retrieval_vector_weight * vector_component)
                 + (self.settings.retrieval_lexical_weight * lexical_component)
             ) / total_weight
+            candidate.final_score = self._quality_adjusted_score(
+                base_score=raw_score,
+                section=candidate.section,
+                text=candidate.text,
+            )
 
         ranked = sorted(
             merged.values(),
@@ -212,8 +234,8 @@ class RetrievalService:
             for index, candidate in enumerate(ranked, start=1)
         ]
 
-    @staticmethod
     def _build_single_mode_results(
+        self,
         candidates: list[RetrievalCandidate],
         top_k: int,
         *,
@@ -224,7 +246,11 @@ class RetrievalService:
         ranked = sorted(
             candidates,
             key=lambda candidate: (
-                -(getattr(candidate, score_field) or 0.0),
+                -self._quality_adjusted_score(
+                    base_score=(getattr(candidate, score_field) or 0.0),
+                    section=candidate.section,
+                    text=candidate.text,
+                ),
                 candidate.chunk_index,
                 str(candidate.chunk_id),
             ),
@@ -242,7 +268,11 @@ class RetrievalService:
                 char_count=candidate.char_count,
                 vector_score=candidate.vector_score,
                 lexical_score=candidate.lexical_score,
-                final_score=(getattr(candidate, score_field) or 0.0),
+                final_score=self._quality_adjusted_score(
+                    base_score=(getattr(candidate, score_field) or 0.0),
+                    section=candidate.section,
+                    text=candidate.text,
+                ),
                 rank=index,
             )
             for index, candidate in enumerate(ranked, start=1)

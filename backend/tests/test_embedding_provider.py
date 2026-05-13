@@ -7,6 +7,7 @@ import pytest
 from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings
+from app.core.outbound_proxy import OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE
 from app.providers.embedding_provider import (
     DashScopeEmbeddingProvider,
     EmbeddingProviderConfigurationError,
@@ -87,12 +88,12 @@ def test_dashscope_embedding_provider_sends_schema_locked_dimension(monkeypatch)
 
     assert len(vectors) == 1
     assert len(vectors[0]) == 1536
-    assert captured_client_kwargs == [
-        {
-            "api_key": "test-key",
-            "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        }
-    ]
+    assert captured_client_kwargs[0]["api_key"] == "test-key"
+    assert (
+        captured_client_kwargs[0]["base_url"]
+        == "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    )
+    assert "http_client" in captured_client_kwargs[0]
     assert captured_calls == [
         {
             "model": "text-embedding-v4",
@@ -175,6 +176,34 @@ def test_dashscope_embedding_provider_preserves_provider_error(monkeypatch) -> N
         provider.embed_texts([f"text-{index}" for index in range(11)])
 
     assert "Embedding provider call failed: batch size is invalid" in str(exc_info.value)
+
+
+def test_dashscope_embedding_provider_maps_proxy_configuration_error(monkeypatch) -> None:
+    class FakeEmbeddings:
+        def create(self, **kwargs):
+            del kwargs
+            raise RuntimeError("Unknown scheme for proxy URL URL('socks://127.0.0.1:7897/')")
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs) -> None:
+            del kwargs
+            self.embeddings = FakeEmbeddings()
+
+    fake_module = ModuleType("openai")
+    fake_module.OpenAI = FakeOpenAI
+    monkeypatch.setitem(sys.modules, "openai", fake_module)
+
+    provider = DashScopeEmbeddingProvider(
+        api_key=SecretStr("test-key"),
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        model_name="text-embedding-v4",
+        dimension=1536,
+    )
+
+    with pytest.raises(EmbeddingProviderConfigurationError) as exc_info:
+        provider.embed_texts(["hello world"])
+
+    assert str(exc_info.value) == OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE
 
 
 def test_settings_reject_non_schema_locked_embedding_dimension() -> None:

@@ -2,11 +2,11 @@ import { formatPageRange } from "@/lib/format";
 
 type CitationItem = {
   citation_id: string;
-  page_start: number;
-  page_end: number;
+  page_start: number | null;
+  page_end: number | null;
   page_label?: string | null;
   section: string | null;
-  quote_preview: string;
+  quote_preview: string | null;
 };
 
 type CitationListProps = {
@@ -26,6 +26,16 @@ export function CitationList({
 }: CitationListProps) {
   const handleCitationClick = onCitationClick ?? onSelectCitation;
 
+  function getPageText(citation: CitationItem): string {
+    if (citation.page_label?.trim()) {
+      return citation.page_label;
+    }
+    if (citation.page_start && citation.page_end) {
+      return formatPageRange(citation.page_start, citation.page_end);
+    }
+    return "页码缺失";
+  }
+
   return (
     <section className="surface-card source-list-card">
       <div className="preview-card-header">
@@ -38,14 +48,14 @@ export function CitationList({
             <article key={citation.citation_id} className="preview-entry source-card">
               <div className="preview-meta-line">
                 <strong>{`来源 ${citation.citation_id}`}</strong>
-                <span>{citation.page_label ?? formatPageRange(citation.page_start, citation.page_end)}</span>
+                <span>{getPageText(citation)}</span>
               </div>
               {citation.section ? (
                 <div className="source-label-row">
                   <span className="chip muted">{citation.section}</span>
                 </div>
               ) : null}
-              <p>{citation.quote_preview}</p>
+              <p>{citation.quote_preview?.trim() || "当前来源暂缺少可复查摘录。"}</p>
               {handleCitationClick ? (
                 <div className="source-action-row">
                   <button

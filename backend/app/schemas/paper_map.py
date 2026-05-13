@@ -50,6 +50,8 @@ class PaperMapRetrievalTraceItem(BaseModel):
     rank: int
     selected_for_map: bool
     citation_id: str | None
+    selection_reason: str | None = None
+    rejection_reason: str | None = None
     final_score: float
     vector_score: float | None
     lexical_score: float | None

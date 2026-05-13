@@ -14,8 +14,11 @@ export function EvidenceDetails({
   return (
     <details className="surface-card evidence-details">
       <summary className="evidence-summary">
-        <h3>{title}</h3>
-        <span className="panel-note">{subtitle}</span>
+        <div className="evidence-summary-copy">
+          <h3>{title}</h3>
+          <span className="panel-note">{subtitle}</span>
+        </div>
+        <span className="panel-note evidence-summary-action">点击展开</span>
       </summary>
       {children}
     </details>

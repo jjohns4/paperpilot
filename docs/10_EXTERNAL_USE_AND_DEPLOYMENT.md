@@ -84,7 +84,7 @@ Future multi-user privacy is out of scope for Complete Beta.
 Before sharing with real users, the system must have:
 
 1. Docker Compose deployment command.
-2. `.env.example` with required variables.
+2. `.env` with required variables.
 3. backend and frontend containers.
 4. PostgreSQL and Redis containers.
 5. upload storage volume.

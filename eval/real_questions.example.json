@@ -1,0 +1,44 @@
+{
+  "paper_aliases": {
+    "paper_a": "11111111-1111-1111-1111-111111111111",
+    "paper_b": "22222222-2222-2222-2222-222222222222",
+    "paper_c": "33333333-3333-3333-3333-333333333333"
+  },
+  "questions": [
+    {
+      "id": "paper_a_method_1",
+      "paper_alias": "paper_a",
+      "question": "这篇论文的方法核心流程是什么？",
+      "question_type": "method",
+      "gold_pages": [3, 4],
+      "gold_answer_points": [
+        "方法主体在第 3-4 页展开。",
+        "需要标注核心模块或 pipeline。"
+      ],
+      "notes": "Replace with a real paper and manually curated evidence."
+    },
+    {
+      "id": "paper_b_contribution_1",
+      "paper_alias": "paper_b",
+      "question": "这篇论文自称的核心创新点有哪些？",
+      "question_type": "contribution",
+      "gold_pages": [1, 2],
+      "gold_answer_points": [
+        "摘要或引言中明确列出贡献。",
+        "创新点应能对应到文中术语。"
+      ]
+    },
+    {
+      "id": "paper_c_experiment_1",
+      "paper_alias": "paper_c",
+      "question": "实验结果是否真正支撑了作者的主要结论？",
+      "question_type": "experiment",
+      "gold_pages": [5, 6],
+      "gold_answer_points": [
+        "实验表或结果段落位于第 5-6 页。",
+        "需要记录是否存在强基线对比或消融。"
+      ],
+      "notes": "Use a real paper_id or alias mapping before running eval."
+    }
+  ]
+}

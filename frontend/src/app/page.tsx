@@ -12,7 +12,6 @@ import {
   appendPaperNote,
   askPaperQuestion,
   clearQaHistory,
-  createAgentTask,
   deletePaper,
   enqueuePaperEmbeddings,
   exportPaperMarkdown,
@@ -22,7 +21,6 @@ import {
   getPaperMap,
   getPaperNote,
   getQaHistory,
-  listAgentTasks,
   listPaperChunks,
   listPaperPages,
   listPapers,
@@ -34,7 +32,6 @@ import {
   getPaperDisplayTitle,
 } from "@/lib/format";
 import type {
-  AgentTask,
   Citation,
   Paper,
   PaperChunk,
@@ -49,23 +46,13 @@ import type { RightTab } from "@/components/RightWorkspaceTabs";
 
 const TOKEN_STORAGE_KEY = "paperpilot.beta_access_token";
 const POLL_INTERVAL_MS = 2000;
-type AgentCitationItem = {
-  citation_id: string;
-  page_start: number;
-  page_end: number;
-  page_label?: string | null;
-  section: string | null;
-  quote_preview: string;
-};
 
 type FocusedCitation = {
-  source: "qa" | "paper-map" | "agent";
-  citation: Citation | PaperMapCitation | AgentCitationItem;
+  source: "qa" | "paper-map";
+  citation: Citation | PaperMapCitation;
 };
 
 type CenterView = "paper-map" | "pdf";
-
-const AGENT_POLL_INTERVAL_MS = 3000;
 
 function getUserErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiClientError) {
@@ -121,7 +108,6 @@ export default function HomePage() {
   const paperMapRequestIdRef = useRef(0);
   const paperPdfRequestIdRef = useRef(0);
   const noteRequestIdRef = useRef(0);
-  const agentRequestIdRef = useRef(0);
   const paperPdfObjectUrlRef = useRef<string | null>(null);
   const centerViewManualOverrideRef = useRef(false);
 
@@ -172,10 +158,6 @@ export default function HomePage() {
   const [noteSaveStatus, setNoteSaveStatus] = useState<"idle" | "saved" | "saving" | "error">("idle");
   const [noteErrorMessage, setNoteErrorMessage] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
-  const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
-  const [isLoadingAgentTasks, setIsLoadingAgentTasks] = useState(false);
-  const [isCreatingAgentTask, setIsCreatingAgentTask] = useState(false);
-  const [agentErrorMessage, setAgentErrorMessage] = useState<string | null>(null);
   const [rightTab, setRightTab] = useState<RightTab>("ask");
   const selectedPollingPaperId = selectedPaper?.id ?? null;
   const selectedPollingStatus = selectedPaper?.status ?? null;
@@ -262,18 +244,6 @@ export default function HomePage() {
     clearNoteFeedback();
   }, [clearNoteFeedback]);
 
-  const clearAgentFeedback = useCallback(() => {
-    setAgentTasks([]);
-    setIsLoadingAgentTasks(false);
-    setIsCreatingAgentTask(false);
-    setAgentErrorMessage(null);
-  }, []);
-
-  const cancelCurrentAgentFeedback = useCallback(() => {
-    agentRequestIdRef.current += 1;
-    clearAgentFeedback();
-  }, [clearAgentFeedback]);
-
   const setCenterViewByUser = useCallback((view: CenterView) => {
     centerViewManualOverrideRef.current = true;
     setCenterView(view);
@@ -314,10 +284,8 @@ export default function HomePage() {
     cancelCurrentPaperMapFeedback();
     cancelCurrentPaperPdfFeedback();
     cancelCurrentNoteFeedback();
-    cancelCurrentAgentFeedback();
     setRightTab("ask");
   }, [
-    cancelCurrentAgentFeedback,
     cancelCurrentEmbeddingFeedback,
     cancelCurrentNoteFeedback,
     cancelCurrentPaperMapFeedback,
@@ -362,10 +330,8 @@ export default function HomePage() {
     cancelCurrentPaperMapFeedback();
     cancelCurrentPaperPdfFeedback();
     cancelCurrentNoteFeedback();
-    cancelCurrentAgentFeedback();
     setRightTab("ask");
   }, [
-    cancelCurrentAgentFeedback,
     clearQaHistoryState,
     selectedPaperId,
     token,
@@ -471,6 +437,13 @@ export default function HomePage() {
 
         setPaperMap(response);
         setPaperMapNotGenerated(false);
+        if (response.status === "failed") {
+          setPaperMapErrorMessage(
+            response.error_message || "论文地图当前不可用，可以重试。",
+          );
+        } else {
+          setPaperMapErrorMessage(null);
+        }
         if (
           response.status === "generated" &&
           !centerViewManualOverrideRef.current
@@ -683,50 +656,6 @@ export default function HomePage() {
     [],
   );
 
-  const loadAgentTasks = useCallback(
-    async (paperId: string, activeToken: string) => {
-      const requestId = agentRequestIdRef.current + 1;
-      agentRequestIdRef.current = requestId;
-      setIsLoadingAgentTasks(true);
-      setAgentErrorMessage(null);
-
-      try {
-        const response = await listAgentTasks(activeToken, paperId);
-
-        if (
-          requestId !== agentRequestIdRef.current ||
-          selectedPaperIdRef.current !== paperId ||
-          tokenRef.current !== activeToken
-        ) {
-          return;
-        }
-
-        setAgentTasks(response.tasks);
-      } catch (error) {
-        if (
-          requestId !== agentRequestIdRef.current ||
-          selectedPaperIdRef.current !== paperId ||
-          tokenRef.current !== activeToken
-        ) {
-          return;
-        }
-
-        setAgentErrorMessage(
-          getUserErrorMessage(error, "加载精读任务失败，请稍后重试。"),
-        );
-      } finally {
-        if (
-          requestId === agentRequestIdRef.current &&
-          selectedPaperIdRef.current === paperId &&
-          tokenRef.current === activeToken
-        ) {
-          setIsLoadingAgentTasks(false);
-        }
-      }
-    },
-    [],
-  );
-
   const loadPapers = useCallback(
     async (
       activeToken: string,
@@ -784,19 +713,6 @@ export default function HomePage() {
     void loadQaHistory(selectedPaperId, token);
     void loadNote(selectedPaperId, token);
   }, [loadNote, loadQaHistory, selectedPaperId, token]);
-
-  useEffect(() => {
-    if (
-      !token ||
-      !selectedPaperId ||
-      selectedPaper?.status !== "ready" ||
-      selectedPaper?.embedding_status !== "ready"
-    ) {
-      return;
-    }
-
-    void loadAgentTasks(selectedPaperId, token);
-  }, [loadAgentTasks, selectedPaper?.status, selectedPaper?.embedding_status, selectedPaperId, token]);
 
   useEffect(() => {
     if (
@@ -901,53 +817,6 @@ export default function HomePage() {
       selectedPaperMapStatus,
       token,
   ]);
-
-  useEffect(() => {
-    if (!token || !selectedPaperId) {
-      return;
-    }
-
-    const hasActiveTask = agentTasks.some(
-      (t) => t.status === "queued" || t.status === "running",
-    );
-    if (!hasActiveTask) {
-      return;
-    }
-
-    const paperId = selectedPaperId;
-    let isCancelled = false;
-
-    const pollAgentTasks = async () => {
-      if (isCancelled || selectedPaperIdRef.current !== paperId) {
-        return;
-      }
-
-      try {
-        const response = await listAgentTasks(token, paperId);
-
-        if (
-          isCancelled ||
-          selectedPaperIdRef.current !== paperId ||
-          tokenRef.current !== token
-        ) {
-          return;
-        }
-
-        setAgentTasks(response.tasks);
-      } catch {
-        // Silently continue polling on transient errors.
-      }
-    };
-
-    const intervalId = window.setInterval(() => {
-      void pollAgentTasks();
-    }, AGENT_POLL_INTERVAL_MS);
-
-    return () => {
-      isCancelled = true;
-      window.clearInterval(intervalId);
-    };
-  }, [agentTasks, selectedPaperId, token]);
 
   useEffect(() => {
     if (!token || !selectedPaperId) {
@@ -1212,12 +1081,15 @@ export default function HomePage() {
       if (response.status === "generated") {
         centerViewManualOverrideRef.current = true;
         setCenterView("paper-map");
+        setPaperMapErrorMessage(null);
+        setSuccessMessage("论文地图已生成。");
+      } else {
+        centerViewManualOverrideRef.current = true;
+        setCenterView("paper-map");
+        setPaperMapErrorMessage(
+          response.error_message || "论文地图生成失败，可以重试。",
+        );
       }
-      setSuccessMessage(
-        response.status === "generated"
-          ? "论文地图已生成。"
-          : "论文地图生成失败，当前证据不足。",
-      );
     } catch (error) {
       if (
         requestId !== paperMapRequestIdRef.current ||
@@ -1241,13 +1113,29 @@ export default function HomePage() {
     }
   }
 
+  function handleRegeneratePaperMap() {
+    if (!paperMap || paperMap.status !== "generated") {
+      void handleGeneratePaperMap();
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "重新生成论文地图会再次调用模型。确定继续吗？",
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    void handleGeneratePaperMap();
+  }
+
   function handleQaQuestionChange(nextQuestion: string) {
     setQaErrorMessage(null);
     setQaQuestion(nextQuestion);
   }
 
   function handleSelectCitation(
-    citation: Citation | PaperMapCitation | AgentCitationItem,
+    citation: Citation | PaperMapCitation,
     source: FocusedCitation["source"],
   ) {
     setActiveCitation({
@@ -1649,94 +1537,6 @@ export default function HomePage() {
     }
   }
 
-  async function handleCreateAgentTask(userInstruction: string | null) {
-    if (!token || !selectedPaper || isCreatingAgentTask) {
-      return;
-    }
-
-    const paperId = selectedPaper.id;
-    const activeToken = token;
-    setIsCreatingAgentTask(true);
-    setAgentErrorMessage(null);
-
-    try {
-      const task = await createAgentTask(
-        activeToken,
-        paperId,
-        "reading_brief",
-        userInstruction,
-      );
-
-      if (
-        selectedPaperIdRef.current !== paperId ||
-        tokenRef.current !== activeToken
-      ) {
-        return;
-      }
-
-      setAgentTasks((current) => [task, ...current]);
-    } catch (error) {
-      if (
-        selectedPaperIdRef.current !== paperId ||
-        tokenRef.current !== activeToken
-      ) {
-        return;
-      }
-
-      setAgentErrorMessage(
-        getUserErrorMessage(error, "创建精读任务失败，请稍后重试。"),
-      );
-    } finally {
-      if (
-        selectedPaperIdRef.current === paperId &&
-        tokenRef.current === activeToken
-      ) {
-        setIsCreatingAgentTask(false);
-      }
-    }
-  }
-
-  async function handleAddAgentResultToNote(task: AgentTask) {
-    if (!token || !selectedPaper || !task.result_markdown) {
-      return;
-    }
-
-    const paperId = selectedPaper.id;
-    const activeToken = token;
-
-    try {
-      const response = await appendPaperNote(
-        activeToken,
-        paperId,
-        "精读简报",
-        task.result_markdown,
-      );
-
-      if (
-        selectedPaperIdRef.current !== paperId ||
-        tokenRef.current !== activeToken
-      ) {
-        return;
-      }
-
-      setNoteContent(response.content_markdown);
-      setNoteSavedContent(response.content_markdown);
-      setNoteSaveStatus("saved");
-      setSuccessMessage("已加入笔记。");
-    } catch (error) {
-      if (
-        selectedPaperIdRef.current !== paperId ||
-        tokenRef.current !== activeToken
-      ) {
-        return;
-      }
-
-      setNoteErrorMessage(
-        getUserErrorMessage(error, "加入笔记失败，请稍后重试。"),
-      );
-    }
-  }
-
   async function handleExportMarkdown() {
     if (!token || !selectedPaper || isExporting) {
       return;
@@ -1859,6 +1659,7 @@ export default function HomePage() {
           onUploadClick={() => fileInputRef.current?.click()}
           onGenerateEmbeddings={() => void handleGenerateEmbeddings()}
           onGeneratePaperMap={() => void handleGeneratePaperMap()}
+          onRegeneratePaperMap={handleRegeneratePaperMap}
           onSelectCenterView={setCenterViewByUser}
           onSelectCitation={(citation) =>
             handleSelectCitation(citation, "paper-map")
@@ -1905,13 +1706,6 @@ export default function HomePage() {
           }}
           onSaveNote={() => void handleSaveNote()}
           onExportMarkdown={() => void handleExportMarkdown()}
-          agentTasks={agentTasks}
-          isLoadingAgentTasks={isLoadingAgentTasks}
-          isCreatingAgentTask={isCreatingAgentTask}
-          agentErrorMessage={agentErrorMessage}
-          onCreateAgentTask={(instruction) => void handleCreateAgentTask(instruction)}
-          onSelectAgentCitation={(citation) => handleSelectCitation(citation, "agent")}
-          onAddAgentResultToNote={(task) => void handleAddAgentResultToNote(task)}
         />
       }
     />

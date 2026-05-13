@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import logging
 import re
 from typing import Any
 from uuid import UUID
@@ -24,10 +25,24 @@ from app.providers.paper_map_provider import (
 )
 from app.rag.paper_map_prompting import (
     PAPER_MAP_INSUFFICIENT_TEXT,
-    PAPER_MAP_SECTION_KEYS,
     PaperMapSectionEvidenceBundle,
     PaperMapSectionSpec,
     get_paper_map_section_specs,
+)
+from app.rag.paper_structure import (
+    ABSTRACT_SECTION,
+    CONCLUSION_SECTION,
+    DISCUSSION_SECTION,
+    EXPERIMENTS_SECTION,
+    FRONT_MATTER_SECTION,
+    INTRODUCTION_SECTION,
+    LIMITATIONS_SECTION,
+    METHOD_SECTION,
+    REFERENCES_SECTION,
+    has_direct_limitation_evidence,
+    infer_semantic_section,
+    is_low_value_evidence,
+    text_contains_any,
 )
 from app.repositories.paper_map_repository import PaperMapRepository
 from app.repositories.paper_repository import PaperRepository
@@ -40,6 +55,9 @@ from app.schemas.paper_map import (
     PaperMapSectionItem,
 )
 from app.services.retrieval_service import RetrievalService, RetrievalServiceError
+
+logger = logging.getLogger(__name__)
+LIMITATIONS_NO_DIRECT_EVIDENCE_TEXT = "论文未直接讨论这一部分。"
 
 
 class PaperMapServiceError(ValueError):
@@ -75,6 +93,9 @@ class _PreparedSectionBundle:
 
     spec: PaperMapSectionSpec
     evidence_blocks: list[PaperMapEvidenceBlock]
+    selected_chunk_ids: set[UUID]
+    selection_reason_by_chunk_id: dict[UUID, str]
+    rejection_reason_by_chunk_id: dict[UUID, str]
 
 
 class PaperMapService:
@@ -99,6 +120,79 @@ class PaperMapService:
     }
 
     _INLINE_CITATION_PATTERN = re.compile(r"\[\d+\]")
+    _CANONICAL_CITATION_PATTERN = re.compile(
+        r"\[(\d+)\]|(?:citation|cit|source|来源)\s*[_:-]?\s*(\d+)|^\s*(\d+)\s*$",
+        re.IGNORECASE,
+    )
+    _SECTION_PREFERRED_SECTIONS: dict[str, tuple[str, ...]] = {
+        "one_sentence_summary": (ABSTRACT_SECTION, CONCLUSION_SECTION),
+        "research_problem": (ABSTRACT_SECTION, INTRODUCTION_SECTION),
+        "core_contributions": (ABSTRACT_SECTION, INTRODUCTION_SECTION, METHOD_SECTION),
+        "method_pipeline": (METHOD_SECTION,),
+        "experiments_and_findings": (EXPERIMENTS_SECTION,),
+        "limitations": (LIMITATIONS_SECTION, DISCUSSION_SECTION, CONCLUSION_SECTION),
+        "reading_suggestions": (
+            ABSTRACT_SECTION,
+            INTRODUCTION_SECTION,
+            METHOD_SECTION,
+            EXPERIMENTS_SECTION,
+            CONCLUSION_SECTION,
+        ),
+    }
+    _SECTION_KEYWORDS: dict[str, tuple[str, ...]] = {
+        "one_sentence_summary": ("abstract", "in summary", "we propose", "this paper"),
+        "research_problem": (
+            "challenge",
+            "problem",
+            "motivation",
+            "remains challenging",
+            "however",
+            "limited",
+            "rarely annotated",
+        ),
+        "core_contributions": (
+            "we propose",
+            "we present",
+            "our contribution",
+            "novel",
+            "new dataset",
+            "new benchmark",
+        ),
+        "method_pipeline": (
+            "framework",
+            "architecture",
+            "pipeline",
+            "module",
+            "network",
+            "feature fusion",
+            "training",
+            "detection head",
+        ),
+        "experiments_and_findings": (
+            "experiment",
+            "results",
+            "evaluation",
+            "ablation",
+            "table",
+            "figure",
+            "precision",
+            "recall",
+            "f1",
+            "ap50",
+            "baseline",
+        ),
+        "limitations": (
+            "limitation",
+            "limitations",
+            "future work",
+            "we leave",
+            "we did not",
+            "we do not",
+            "our method still",
+            "our approach still",
+        ),
+        "reading_suggestions": ("abstract", "introduction", "method", "experiment", "conclusion"),
+    }
 
     def __init__(
         self,
@@ -125,15 +219,19 @@ class PaperMapService:
         return self._provider
 
     @classmethod
-    def _contains_invalid_inline_citations(
+    def _strip_invalid_inline_citations(
         cls,
         text: str,
         valid_citation_ids: set[str],
-    ) -> bool:
-        """Return whether text contains unsupported inline citation markers."""
+    ) -> str:
+        """Remove unsupported inline citation markers without failing the whole section."""
 
-        inline_citations = set(cls._INLINE_CITATION_PATTERN.findall(text))
-        return any(citation_id not in valid_citation_ids for citation_id in inline_citations)
+        def _replace(match: re.Match[str]) -> str:
+            citation_id = match.group()
+            return citation_id if citation_id in valid_citation_ids else ""
+
+        cleaned = cls._INLINE_CITATION_PATTERN.sub(_replace, text)
+        return " ".join(cleaned.split())
 
     @staticmethod
     def _deduplicate_citation_ids(citation_ids: list[str]) -> list[str]:
@@ -149,6 +247,72 @@ class PaperMapService:
         return ordered
 
     @classmethod
+    def _repair_citation_ids(cls, citation_ids: list[str]) -> list[str]:
+        """Normalize common provider citation forms into canonical [N] ids."""
+
+        normalized: list[str] = []
+        for citation_id in citation_ids:
+            matches = [
+                group
+                for match in cls._CANONICAL_CITATION_PATTERN.finditer(citation_id)
+                for group in match.groups()
+                if group
+            ]
+            if not matches:
+                continue
+            normalized.extend(f"[{int(match)}]" for match in matches)
+        return cls._deduplicate_citation_ids(normalized)
+
+    @classmethod
+    def _collect_provider_citation_ids(
+        cls,
+        section: PaperMapProviderSection,
+    ) -> list[str]:
+        """Collect raw provider citation ids from one section for safe debugging."""
+
+        return cls._deduplicate_citation_ids(
+            section.citation_ids
+            + [
+                citation_id
+                for item in section.items
+                for citation_id in item.citation_ids
+            ]
+        )
+
+    @classmethod
+    def _log_section_citation_debug(
+        cls,
+        *,
+        paper_id: UUID,
+        section_key: str,
+        allowed_citation_ids: set[str],
+        provider_section: PaperMapProviderSection,
+        failure_reason: str,
+    ) -> None:
+        """Log safe section-level citation validation details for regression triage."""
+
+        raw_provider_citation_ids = cls._collect_provider_citation_ids(provider_section)
+        normalized_provider_citation_ids = cls._repair_citation_ids(raw_provider_citation_ids)
+        failed_citation_ids = cls._deduplicate_citation_ids(
+            [
+                citation_id
+                for citation_id in normalized_provider_citation_ids
+                if citation_id not in allowed_citation_ids
+            ]
+        )
+        logger.warning(
+            "Paper Map citation validation degraded section: "
+            "paper_id=%s section_key=%s allowed_citation_ids=%s "
+            "provider_returned_citation_ids=%s failed_citation_ids=%s failure_reason=%s",
+            paper_id,
+            section_key,
+            sorted(allowed_citation_ids),
+            raw_provider_citation_ids,
+            failed_citation_ids,
+            failure_reason,
+        )
+
+    @classmethod
     def _insufficient_item(cls) -> PaperMapSectionItem:
         """Return a conservative unsupported Paper Map item."""
 
@@ -158,12 +322,17 @@ class PaperMapService:
         )
 
     @classmethod
-    def _insufficient_section(cls, title: str) -> PaperMapSection:
+    def _insufficient_section(
+        cls,
+        title: str,
+        *,
+        summary_text: str = PAPER_MAP_INSUFFICIENT_TEXT,
+    ) -> PaperMapSection:
         """Return a conservative unsupported Paper Map section."""
 
         return PaperMapSection(
             title=title,
-            summary=PAPER_MAP_INSUFFICIENT_TEXT,
+            summary=summary_text,
             items=[],
             citation_ids=[],
         )
@@ -255,12 +424,25 @@ class PaperMapService:
         self,
         trace_candidates: list[_TraceCandidate],
         evidence_by_chunk_id: dict[UUID, _PreparedEvidence],
+        prepared_section_bundles: list[_PreparedSectionBundle],
     ) -> list[PaperMapRetrievalTraceItem]:
         """Build response/provider retrieval trace items."""
 
+        bundle_by_section_key = {
+            bundle.spec.section_key: bundle for bundle in prepared_section_bundles
+        }
         trace_items: list[PaperMapRetrievalTraceItem] = []
         for candidate in trace_candidates:
-            prepared = evidence_by_chunk_id.get(candidate.chunk.chunk_id)
+            section_bundle = bundle_by_section_key.get(candidate.section_key)
+            selected_for_map = (
+                section_bundle is not None
+                and candidate.chunk.chunk_id in section_bundle.selected_chunk_ids
+            )
+            prepared = (
+                evidence_by_chunk_id.get(candidate.chunk.chunk_id)
+                if selected_for_map
+                else None
+            )
             trace_items.append(
                 PaperMapRetrievalTraceItem(
                     task_name=candidate.section_key,
@@ -271,8 +453,18 @@ class PaperMapService:
                     page_end=candidate.chunk.page_end,
                     section=candidate.chunk.section,
                     rank=candidate.chunk.rank,
-                    selected_for_map=prepared is not None,
+                    selected_for_map=selected_for_map,
                     citation_id=prepared.block.citation_id if prepared else None,
+                    selection_reason=(
+                        section_bundle.selection_reason_by_chunk_id.get(candidate.chunk.chunk_id)
+                        if section_bundle is not None and selected_for_map
+                        else None
+                    ),
+                    rejection_reason=(
+                        section_bundle.rejection_reason_by_chunk_id.get(candidate.chunk.chunk_id)
+                        if section_bundle is not None and not selected_for_map
+                        else None
+                    ),
                     final_score=candidate.chunk.final_score,
                     vector_score=candidate.chunk.vector_score,
                     lexical_score=candidate.chunk.lexical_score,
@@ -310,6 +502,62 @@ class PaperMapService:
             ),
         )
 
+    def _score_candidate_for_section(
+        self,
+        spec: PaperMapSectionSpec,
+        candidate: _TraceCandidate,
+    ) -> tuple[bool, float, str | None, str | None]:
+        """Return section-aware eligibility and score adjustments for one candidate."""
+
+        chunk = candidate.chunk
+        semantic_section = infer_semantic_section(
+            chunk.text,
+            section=chunk.section,
+            page_number=chunk.page_start,
+        )
+        if semantic_section in {FRONT_MATTER_SECTION, REFERENCES_SECTION}:
+            return False, -1.0, None, "rejected_low_value_section"
+        if is_low_value_evidence(chunk.section, chunk.text):
+            return False, -1.0, None, "rejected_low_value_text"
+        if spec.section_key == "limitations" and not has_direct_limitation_evidence(
+            chunk.section,
+            chunk.text,
+        ):
+            return False, -1.0, None, "rejected_missing_direct_limitation_evidence"
+
+        score = chunk.final_score
+        reason_parts: list[str] = []
+        preferred_sections = self._SECTION_PREFERRED_SECTIONS.get(spec.section_key, ())
+        if semantic_section in preferred_sections:
+            score += 0.45
+            reason_parts.append(f"preferred_section:{semantic_section}")
+        elif semantic_section is not None:
+            reason_parts.append(f"section:{semantic_section}")
+
+        keyword_matches = text_contains_any(
+            chunk.text,
+            self._SECTION_KEYWORDS.get(spec.section_key, ()),
+        )
+        if keyword_matches:
+            score += 0.25
+            reason_parts.append("matched_section_keywords")
+
+        if chunk.lexical_score is not None:
+            score += 0.05
+            reason_parts.append("lexical_support")
+        else:
+            score -= 0.02
+
+        if spec.section_key == "one_sentence_summary" and semantic_section not in preferred_sections:
+            score -= 0.08
+        if spec.section_key == "experiments_and_findings" and semantic_section == METHOD_SECTION:
+            score -= 0.12
+        if spec.section_key == "research_problem" and semantic_section == EXPERIMENTS_SECTION:
+            score -= 0.15
+
+        selection_reason = ",".join(reason_parts) if reason_parts else "base_retrieval_score"
+        return True, score, selection_reason, None
+
     def _prepare_section_bundles(
         self,
         trace_candidates_by_section: dict[str, list[_TraceCandidate]],
@@ -331,24 +579,75 @@ class PaperMapService:
             section_candidates = self._rank_section_candidates(
                 trace_candidates_by_section.get(spec.section_key, []),
             )
+            assessed_candidates: list[tuple[_TraceCandidate, float, str]] = []
+            rejection_reason_by_chunk_id: dict[UUID, str] = {}
+            selection_reason_by_chunk_id: dict[UUID, str] = {}
 
             for candidate in section_candidates:
+                eligible, adjusted_score, selection_reason, rejection_reason = (
+                    self._score_candidate_for_section(spec, candidate)
+                )
+                if not eligible:
+                    rejection_reason_by_chunk_id.setdefault(
+                        candidate.chunk.chunk_id,
+                        rejection_reason or "rejected_by_section_policy",
+                    )
+                    continue
+                assessed_candidates.append(
+                    (
+                        candidate,
+                        adjusted_score,
+                        selection_reason or "base_retrieval_score",
+                    )
+                )
+
+            assessed_candidates.sort(
+                key=lambda item: (
+                    -item[1],
+                    item[0].query_index,
+                    item[0].chunk.rank,
+                    item[0].chunk.chunk_index,
+                    str(item[0].chunk.chunk_id),
+                )
+            )
+
+            for candidate, _adjusted_score, selection_reason in assessed_candidates:
                 chunk = candidate.chunk
                 if chunk.chunk_id in section_seen_chunk_ids:
+                    rejection_reason_by_chunk_id.setdefault(
+                        chunk.chunk_id,
+                        "rejected_duplicate_chunk",
+                    )
                     continue
                 if len(selected_blocks) >= spec.recommended_evidence_count:
+                    rejection_reason_by_chunk_id.setdefault(
+                        chunk.chunk_id,
+                        "rejected_lower_ranked_candidate",
+                    )
                     break
 
                 prepared = prepared_by_chunk_id.get(chunk.chunk_id)
                 if prepared is None:
                     if len(prepared_evidence) >= self.settings.paper_map_max_evidence_chunks:
+                        rejection_reason_by_chunk_id.setdefault(
+                            chunk.chunk_id,
+                            "rejected_global_context_limit",
+                        )
                         continue
                     remaining_chars = self.settings.paper_map_max_context_chars - total_chars
                     if remaining_chars <= 0:
+                        rejection_reason_by_chunk_id.setdefault(
+                            chunk.chunk_id,
+                            "rejected_global_context_limit",
+                        )
                         continue
 
                     block_text = chunk.text[:remaining_chars]
                     if not block_text:
+                        rejection_reason_by_chunk_id.setdefault(
+                            chunk.chunk_id,
+                            "rejected_empty_block_text",
+                        )
                         continue
 
                     prepared = _PreparedEvidence(
@@ -369,6 +668,7 @@ class PaperMapService:
 
                 selected_blocks.append(prepared.block)
                 section_seen_chunk_ids.add(chunk.chunk_id)
+                selection_reason_by_chunk_id[chunk.chunk_id] = selection_reason
 
                 if total_chars >= self.settings.paper_map_max_context_chars:
                     continue
@@ -377,6 +677,9 @@ class PaperMapService:
                 _PreparedSectionBundle(
                     spec=spec,
                     evidence_blocks=selected_blocks,
+                    selected_chunk_ids=set(section_seen_chunk_ids),
+                    selection_reason_by_chunk_id=selection_reason_by_chunk_id,
+                    rejection_reason_by_chunk_id=rejection_reason_by_chunk_id,
                 )
             )
 
@@ -421,19 +724,21 @@ class PaperMapService:
         item: PaperMapProviderSectionItem,
         valid_citation_ids: set[str],
     ) -> PaperMapSectionItem:
-        """Filter item citations and remove unsupported inline markers conservatively."""
+        """Filter item citations and repair unsupported inline markers conservatively."""
 
         citation_ids = self._deduplicate_citation_ids(
-            [citation_id for citation_id in item.citation_ids if citation_id in valid_citation_ids]
+            [
+                citation_id
+                for citation_id in self._repair_citation_ids(item.citation_ids)
+                if citation_id in valid_citation_ids
+            ]
         )
-        if (
-            not citation_ids
-            or self._contains_invalid_inline_citations(item.text, valid_citation_ids)
-        ):
+        cleaned_text = self._strip_invalid_inline_citations(item.text, valid_citation_ids)
+        if not citation_ids:
             return self._insufficient_item()
 
         return PaperMapSectionItem(
-            text=item.text,
+            text=cleaned_text or PAPER_MAP_INSUFFICIENT_TEXT,
             citation_ids=citation_ids,
         )
 
@@ -441,8 +746,11 @@ class PaperMapService:
         self,
         section: PaperMapProviderSection,
         valid_citation_ids: set[str],
+        *,
+        paper_id: UUID,
+        section_key: str,
     ) -> PaperMapSection:
-        """Filter section citations and mark unsupported text conservatively."""
+        """Filter section citations and degrade only the affected section conservatively."""
 
         items = [self._sanitize_item(item, valid_citation_ids) for item in section.items]
         item_citation_ids = self._deduplicate_citation_ids(
@@ -455,11 +763,11 @@ class PaperMapService:
         summary_citation_ids = self._deduplicate_citation_ids(
             [
                 citation_id
-                for citation_id in section.citation_ids
+                for citation_id in self._repair_citation_ids(section.citation_ids)
                 if citation_id in valid_citation_ids
             ]
         )
-        summary_has_invalid_markers = self._contains_invalid_inline_citations(
+        cleaned_summary = self._strip_invalid_inline_citations(
             section.summary,
             valid_citation_ids,
         )
@@ -467,13 +775,38 @@ class PaperMapService:
             summary_citation_ids + item_citation_ids,
         )
 
-        if not summary_citation_ids or summary_has_invalid_markers:
+        if not summary_citation_ids:
             summary_text = PAPER_MAP_INSUFFICIENT_TEXT
         else:
-            summary_text = section.summary
+            summary_text = cleaned_summary or PAPER_MAP_INSUFFICIENT_TEXT
 
         if not combined_citation_ids:
-            return self._insufficient_section(section.title)
+            if valid_citation_ids:
+                raw_provider_citation_ids = self._collect_provider_citation_ids(section)
+                normalized_provider_citation_ids = self._repair_citation_ids(
+                    raw_provider_citation_ids
+                )
+                if raw_provider_citation_ids and normalized_provider_citation_ids:
+                    failure_reason = "citations_outside_section_namespace"
+                elif raw_provider_citation_ids:
+                    failure_reason = "provider_citation_ids_unrecognized"
+                else:
+                    failure_reason = "provider_citation_ids_missing"
+                self._log_section_citation_debug(
+                    paper_id=paper_id,
+                    section_key=section_key,
+                    allowed_citation_ids=valid_citation_ids,
+                    provider_section=section,
+                    failure_reason=failure_reason,
+                )
+            return self._insufficient_section(
+                section.title,
+                summary_text=(
+                    LIMITATIONS_NO_DIRECT_EVIDENCE_TEXT
+                    if section_key == "limitations"
+                    else PAPER_MAP_INSUFFICIENT_TEXT
+                ),
+            )
 
         return PaperMapSection(
             title=section.title,
@@ -542,6 +875,7 @@ class PaperMapService:
         prepared_evidence: list[_PreparedEvidence],
         retrieval_trace: list[PaperMapRetrievalTraceItem],
         section_bundles: list[PaperMapSectionEvidenceBundle],
+        paper_id: UUID,
     ) -> dict[str, Any]:
         """Convert provider output into a filtered persisted response payload."""
 
@@ -555,6 +889,8 @@ class PaperMapService:
             sections_by_response_key[bundle.response_key] = self._sanitize_section(
                 provider_section,
                 section_valid_citation_ids,
+                paper_id=paper_id,
+                section_key=bundle.section_key,
             )
 
         key_terms = self._sanitize_key_terms(provider_result.key_terms, valid_citation_ids)
@@ -576,27 +912,6 @@ class PaperMapService:
             "citations": [citation.model_dump(mode="json") for citation in citations],
             "retrieval_trace": [item.model_dump(mode="json") for item in retrieval_trace],
         }
-
-    @staticmethod
-    def _payload_has_grounded_sections(payload: dict[str, Any]) -> bool:
-        """Return whether the sanitized Paper Map still contains grounded section content."""
-
-        for section_key in PAPER_MAP_SECTION_KEYS:
-            section_payload = payload.get(section_key)
-            if not isinstance(section_payload, dict):
-                continue
-            if (
-                section_payload.get("summary") != PAPER_MAP_INSUFFICIENT_TEXT
-                and section_payload.get("citation_ids")
-            ):
-                return True
-            raw_items = section_payload.get("items", [])
-            if any(
-                isinstance(item, dict) and item.get("citation_ids")
-                for item in raw_items
-            ):
-                return True
-        return False
 
     @staticmethod
     def _provider_failure_code(message: str) -> str:
@@ -680,7 +995,11 @@ class PaperMapService:
             for candidates in trace_candidates_by_section.values()
             for candidate in candidates
         ]
-        retrieval_trace = self._build_trace_inputs(trace_candidates, evidence_by_chunk_id)
+        retrieval_trace = self._build_trace_inputs(
+            trace_candidates,
+            evidence_by_chunk_id,
+            section_bundles_runtime,
+        )
         retrieval_trace_json = self._dump_retrieval_trace_json(retrieval_trace)
         section_bundles = self._serialize_section_bundles(section_bundles_runtime)
         provider_name = self.settings.paper_map_provider
@@ -751,31 +1070,9 @@ class PaperMapService:
             prepared_evidence,
             retrieval_trace,
             section_bundles,
+            paper_id,
         )
         provider_model = getattr(provider, "model_name", None)
-        if not self._payload_has_grounded_sections(payload):
-            generated_at = datetime.now(timezone.utc)
-            error_message = "论文地图输出未通过证据校验。"
-            record = self.paper_map_repository.upsert_failed(
-                paper_id=paper_id,
-                map_json=self._failed_map_payload("citation_validation_failed"),
-                retrieval_trace_json=retrieval_trace_json,
-                provider=provider_name,
-                model=provider_model,
-                error_message=error_message,
-                generated_at=generated_at,
-            )
-            return self._build_response(
-                paper_id=paper_id,
-                status=record.status,
-                map_json=record.map_json,
-                retrieval_trace=retrieval_trace,
-                generated_at=record.generated_at,
-                provider=record.provider,
-                model=record.model,
-                error_message=record.error_message,
-            )
-
         generated_at = datetime.now(timezone.utc)
         record = self.paper_map_repository.upsert_generated_map(
             paper_id=paper_id,

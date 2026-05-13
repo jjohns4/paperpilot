@@ -23,6 +23,8 @@ def test_check_provider_config_script_does_not_reveal_secrets() -> None:
             "EMBEDDING_DIMENSION": "1536",
             "DASHSCOPE_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             "DASHSCOPE_API_KEY": "super-secret-key",
+            "PAPERPILOT_OUTBOUND_PROXY": "http://127.0.0.1:7899",
+            "PAPERPILOT_TRUST_ENV_PROXY": "false",
         }
     )
 
@@ -47,4 +49,6 @@ def test_check_provider_config_script_does_not_reveal_secrets() -> None:
         "embedding_dimension": 1536,
         "dashscope_base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "dashscope_api_key_present": True,
+        "paperpilot_outbound_proxy_configured": True,
+        "paperpilot_trust_env_proxy": False,
     }

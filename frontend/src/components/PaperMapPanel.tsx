@@ -1,35 +1,42 @@
 import { ErrorAlert } from "@/components/ErrorAlert";
 import { formatTimestamp, truncatePreview } from "@/lib/format";
-import type { PaperMapCitation, PaperMapResponse } from "@/lib/types";
+import type { PaperMapResponse } from "@/lib/types";
 
 type PaperMapPanelProps = {
   paperMap: PaperMapResponse | null;
   isGeneratingPaperMap: boolean;
   isPaperMapLoading: boolean;
+  paperMapNotGenerated: boolean;
   paperMapErrorMessage: string | null;
   paperMapDisabledReason: string | null;
   onGeneratePaperMap: () => void;
+  onRegeneratePaperMap: () => void;
   onOpenPaperMapInCenter: () => void;
-  onSelectCitation: (citation: PaperMapCitation) => void;
 };
 
 export function PaperMapPanel({
   paperMap,
   isGeneratingPaperMap,
   isPaperMapLoading,
+  paperMapNotGenerated,
   paperMapErrorMessage,
   paperMapDisabledReason,
   onGeneratePaperMap,
+  onRegeneratePaperMap,
   onOpenPaperMapInCenter,
-  onSelectCitation,
 }: PaperMapPanelProps) {
-  const firstCitation = paperMap?.citations[0] ?? null;
+  const recoverablePaperMapFailureReason =
+    paperMap?.status === "failed" &&
+    (paperMap.failure_reason_code === "citation_validation_failed" ||
+      paperMap.failure_reason_code === "retrieval_no_evidence")
+      ? paperMap.failure_reason_code
+      : null;
 
   return (
     <div className="assistant-tab-panel">
       <div className="assistant-intro">
         <h3>阅读路线</h3>
-        <p>论文地图主体会显示在中间阅读区，这里只保留生成与查看入口。</p>
+        <p>论文地图会显示在中间阅读区，这里只保留生成与查看入口。</p>
       </div>
 
       <ErrorAlert message={paperMapErrorMessage} />
@@ -62,29 +69,33 @@ export function PaperMapPanel({
             <button
               type="button"
               className="secondary-action compact"
-              onClick={onGeneratePaperMap}
+              onClick={onRegeneratePaperMap}
               disabled={Boolean(paperMapDisabledReason) || isGeneratingPaperMap}
             >
               {isGeneratingPaperMap ? "重新生成中..." : "重新生成论文地图"}
             </button>
           </div>
-
-          {firstCitation ? (
-            <div className="compact-map-note-row">
-              <span className="panel-note">可直接核查一个来源：</span>
-              <button
-                type="button"
-                className="secondary-action compact"
-                onClick={() => onSelectCitation(firstCitation)}
-              >
-                查看 {firstCitation.citation_id}
-              </button>
-            </div>
-          ) : null}
         </section>
       ) : paperMap?.status === "failed" ? (
-        <section className="surface-card generate-map-card answer-card-warning">
-          <h3>阅读路线生成失败，可以重试。</h3>
+        <section
+          className={
+            recoverablePaperMapFailureReason
+              ? "surface-card generate-map-card"
+              : "surface-card generate-map-card answer-card-warning"
+          }
+        >
+          <h3>
+            {recoverablePaperMapFailureReason
+              ? "这篇论文地图需要重新生成。"
+              : "阅读路线生成失败，可以重试。"}
+          </h3>
+          <p className="paper-subtitle">
+            {recoverablePaperMapFailureReason === "citation_validation_failed"
+              ? "旧版引用校验失败记录不会继续展示内部问题。重新生成后会按当前更稳健的引用策略处理。"
+              : recoverablePaperMapFailureReason === "retrieval_no_evidence"
+                ? "当前没有足够可靠证据生成完整阅读路线。可稍后重试。"
+              : paperMap.error_message || paperMapErrorMessage || "当前生成未成功。"}
+          </p>
           <div className="assistant-actions-row">
             <button
               type="button"
@@ -111,7 +122,7 @@ export function PaperMapPanel({
       ) : paperMapNotGenerated || !paperMap ? (
         <section className="surface-card generate-map-card">
           <h3>生成阅读路线</h3>
-          <p>生成面向阅读的中文提纲，帮助你先抓住研究问题、贡献与方法。</p>
+          <p>生成当前论文的阅读路线。</p>
           <div className="assistant-actions-row">
             <button
               type="button"

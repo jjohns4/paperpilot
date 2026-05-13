@@ -45,6 +45,6 @@ def enqueue_agent_task(task_id: UUID | str):
     """Enqueue an agent task execution job by task id."""
 
     return get_paperpilot_queue().enqueue(
-        "app.workers.agent_jobs.execute_agent_task_job",
+        "app.workers.agent_task_jobs.execute_agent_task_job",
         str(task_id),
     )

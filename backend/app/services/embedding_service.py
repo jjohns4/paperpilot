@@ -13,6 +13,7 @@ from app.models.paper import Paper
 from app.models.paper_chunk import PaperChunk
 from app.providers.embedding_provider import (
     EmbeddingProvider,
+    EmbeddingProviderConfigurationError,
     EmbeddingProviderError,
     get_embedding_provider,
 )
@@ -177,6 +178,12 @@ class EmbeddingService:
             except SQLAlchemyError:
                 self.session.rollback()
             raise
+        except EmbeddingProviderConfigurationError as exc:
+            self.session.rollback()
+            return self._mark_failed(paper, str(exc))
+        except EmbeddingProviderError as exc:
+            self.session.rollback()
+            return self._mark_failed(paper, str(exc))
         except Exception as exc:
             self.session.rollback()
             return self._mark_failed(paper, f"Embedding failed: {exc}")

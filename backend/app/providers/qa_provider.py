@@ -10,6 +10,12 @@ from typing import Protocol
 from pydantic import SecretStr
 
 from app.core.config import Settings
+from app.core.outbound_proxy import (
+    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+    OutboundProxyConfigurationError,
+    is_proxy_configuration_error,
+)
+from app.providers.http_client import build_openai_compatible_http_client
 from app.rag.qa_prompting import UNSUPPORTED_ANSWER_TEXT, build_qa_messages
 
 
@@ -202,6 +208,8 @@ class _OpenAICompatibleQAProvider:
         temperature: float,
         missing_key_message: str,
         provider_label: str,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         resolved_api_key = _resolve_api_key(api_key)
 
@@ -218,6 +226,13 @@ class _OpenAICompatibleQAProvider:
         client_kwargs = {"api_key": resolved_api_key}
         if base_url is not None:
             client_kwargs["base_url"] = base_url
+        try:
+            client_kwargs["http_client"] = build_openai_compatible_http_client(
+                outbound_proxy=outbound_proxy,
+                trust_env_proxy=trust_env_proxy,
+            )
+        except OutboundProxyConfigurationError as exc:
+            raise QAProviderConfigurationError(str(exc)) from exc
 
         self.model_name = model_name
         self.temperature = temperature
@@ -242,6 +257,10 @@ class _OpenAICompatibleQAProvider:
                 response_format={"type": "json_object"},
             )
         except Exception as exc:
+            if is_proxy_configuration_error(exc):
+                raise QAProviderConfigurationError(
+                    OUTBOUND_PROXY_PRODUCT_ERROR_MESSAGE,
+                ) from exc
             lowered = str(exc).lower()
             if any(
                 marker in lowered
@@ -301,6 +320,8 @@ class DashScopeQAProvider(_OpenAICompatibleQAProvider):
         base_url: str,
         model_name: str,
         temperature: float,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -309,6 +330,8 @@ class DashScopeQAProvider(_OpenAICompatibleQAProvider):
             temperature=temperature,
             missing_key_message="DASHSCOPE_API_KEY is required when QA_PROVIDER=dashscope.",
             provider_label="dashscope",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
 
@@ -320,6 +343,8 @@ class OpenAIQAProvider(_OpenAICompatibleQAProvider):
         api_key: SecretStr | str | None,
         model_name: str,
         temperature: float,
+        outbound_proxy: str | None = None,
+        trust_env_proxy: bool = False,
     ) -> None:
         super().__init__(
             api_key=api_key,
@@ -328,6 +353,8 @@ class OpenAIQAProvider(_OpenAICompatibleQAProvider):
             temperature=temperature,
             missing_key_message="OPENAI_API_KEY must be configured when QA_PROVIDER=openai.",
             provider_label="openai",
+            outbound_proxy=outbound_proxy,
+            trust_env_proxy=trust_env_proxy,
         )
 
 
@@ -343,12 +370,16 @@ def get_qa_provider(settings: Settings) -> QAProvider:
             base_url=settings.dashscope_base_url,
             model_name=settings.qa_model,
             temperature=settings.qa_temperature,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     if provider_name == "openai":
         return OpenAIQAProvider(
             api_key=settings.openai_api_key,
             model_name=settings.qa_model,
             temperature=settings.qa_temperature,
+            outbound_proxy=settings.paperpilot_outbound_proxy,
+            trust_env_proxy=settings.paperpilot_trust_env_proxy,
         )
     raise QAProviderConfigurationError(
         f"Unsupported QA_PROVIDER value: {settings.qa_provider}",
