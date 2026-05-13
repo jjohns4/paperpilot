@@ -2,7 +2,6 @@
 
 PaperPilot 是一个面向学术论文阅读场景的本地 AI 阅读工作台。用户可以上传学术 PDF，系统会完成论文解析、AI 检索准备、基于论文内容的问答、论文地图生成，并支持在同一界面中对照 PDF 原文阅读。
 
-项目围绕“真实论文阅读流程”设计：从上传论文、理解论文结构、提出问题、查看回答，到回到 PDF 原文进行对照阅读，尽量减少用户在 PDF、笔记、聊天工具和检索结果之间来回切换的成本。
 
 ---
 
@@ -53,21 +52,6 @@ PaperPilot 是一个面向学术论文阅读场景的本地 AI 阅读工作台�
 ---
 
 ## 界面预览
-
-请将项目截图放在以下目录：
-
-```text
-docs/assets/screenshots/
-```
-
-推荐截图文件：
-
-```text
-docs/assets/screenshots/1.png
-docs/assets/screenshots/2.png
-docs/assets/screenshots/3.png
-docs/assets/screenshots/4.png
-```
 
 ### 论文工作台
 
@@ -586,6 +570,3 @@ docker compose config
 
 ---
 
-## License
-
-本项目用于学术 PDF 阅读、RAG 应用工程与 AI 产品化实践。
