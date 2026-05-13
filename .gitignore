@@ -1,7 +1,11 @@
 .DS_Store
+.agents/
+.claude/
+.codex/
 .env
 .env.*
 !.env.example
+AGENTS.md
 
 __pycache__/
 *.py[cod]
@@ -27,9 +31,16 @@ storage/*
 !storage/
 !storage/uploads/
 !storage/uploads/.gitkeep
+storage/uploads/*
+!storage/uploads/.gitkeep
 data/
 *.sqlite3
 *.db
+
+docs/
+eval/real_questions.json
+eval/results/*
+!eval/results/.gitkeep
 
 .vscode/*
 !.vscode/extensions.json
