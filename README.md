@@ -50,6 +50,8 @@ PaperPilot 是一个面向学术论文阅读场景的本地 AI 阅读工作台�
 
 论文地图会被持久化保存，避免重复生成带来的 token 消耗。
 
+---
+
 ## 界面预览
 
 请将项目截图放在以下目录：
@@ -61,27 +63,27 @@ docs/assets/screenshots/
 推荐截图文件：
 
 ```text
-docs/assets/screenshots/workspace.png
-docs/assets/screenshots/pdf_viewer.png
-docs/assets/screenshots/qa.png
-docs/assets/screenshots/paper_map.png
+docs/assets/screenshots/1.png
+docs/assets/screenshots/2.png
+docs/assets/screenshots/3.png
+docs/assets/screenshots/4.png
 ```
 
 ### 论文工作台
 
-![论文工作台](docs/assets/screenshots/workspace.png)
+![论文工作台](docs/assets/screenshots/1.png)
 
 ### PDF 原文阅读
 
-![PDF 原文阅读](docs/assets/screenshots/pdf_viewer.png)
+![PDF 原文阅读](docs/assets/screenshots/2.png)
 
 ### 论文问答
 
-![论文问答](docs/assets/screenshots/qa.png)
+![论文问答](docs/assets/screenshots/3.png)
 
 ### 论文地图
 
-![论文地图](docs/assets/screenshots/paper_map.png)
+![论文地图](docs/assets/screenshots/4.png)
 
 ---
 
@@ -160,14 +162,19 @@ docker compose version
 
 ### 3. 创建 Python 环境
 
-后端要求 Python 3.11。
-
-使用 conda 示例：
+后端要求 Python 3.11。你可以任选一种方式准备环境：
 
 ```bash
+# 方式 A：conda
 conda create -n paperpilot-py311 python=3.11 -y
 conda activate paperpilot-py311
+
+# 方式 B：venv
+python3.11 -m venv .venv
+source .venv/bin/activate
 ```
+
+只要最终 `python --version` 显示 3.11 即可。
 
 ### 4. 配置环境变量
 

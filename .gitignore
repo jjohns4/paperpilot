@@ -37,7 +37,17 @@ data/
 *.sqlite3
 *.db
 
-docs/
+docs/*
+!docs/assets/
+docs/assets/*
+!docs/assets/screenshots/
+docs/assets/screenshots/*
+docs/assets/screenshots/workspace.png
+docs/assets/screenshots/pdf_viewer.png
+docs/assets/screenshots/qa.png
+docs/assets/screenshots/paper_map.png
+!docs/assets/screenshots/*.png
+!docs/assets/screenshots/.gitkeep
 eval/real_questions.json
 eval/results/*
 !eval/results/.gitkeep
